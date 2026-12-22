@@ -1,99 +1,92 @@
 {
-  "version": "9.9.17",
-  "versionCode": 25,
+  "version": "9.9.18",
+  "versionCode": 26,
   "forceUpdate": true,
   "files": [
     {
       "name": "index.html",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/index.html",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/index.html",
       "sha256": "fac59a22836680f3efae896cd972bd65e0591b4a49b2889cbc50c06368fd97a2"
     },
     {
       "name": "app.js",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/app.js",
-      "sha256": "1df299678b3c56e458956f61384a13e5fea7727442d3acdec9532e0d5e3ddbe9"
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/app.js",
+      "sha256": "aa31a21f40c493ef65999177e986e1737df7bfc0cc1d412b208eda6dc3210908"
     },
     {
       "name": "style.css",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/style.css",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/style.css",
       "sha256": "0198745281b3c7bf0bdbf9c7e133ad3cf82b6dd2a0c076da99802595b295b398"
     },
     {
       "name": "editor/ComponentRegistry.js",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/editor/ComponentRegistry.js",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/ComponentRegistry.js",
       "sha256": "d18b768c212dc6572fdb2a92dd95068f5298cb494b2205a7bef28cb125435fc0"
     },
     {
       "name": "editor/ComponentTree.js",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/editor/ComponentTree.js",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/ComponentTree.js",
       "sha256": "4a642a366d3d7545e1a7c3b6ad57e6b5907980583f001bb356954d426fc26286"
     },
     {
       "name": "editor/DesignModel.js",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/editor/DesignModel.js",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/DesignModel.js",
       "sha256": "10ca2a2348e949975687eb99803f495b6909023de5e6ddc3a61d9fcb932b5d7c"
     },
     {
       "name": "editor/DesignRuntime.js",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/editor/DesignRuntime.js",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/DesignRuntime.js",
       "sha256": "52f8a4a2b20c0fa5596d35f7f1fd80ffa3cb7e0da9f5250ce47704a9b54adc6e"
     },
     {
       "name": "editor/DesignStorage.js",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/editor/DesignStorage.js",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/DesignStorage.js",
       "sha256": "8553e195f785d4da1d16940906855aeb4989df2b5e288f3f44dc02cd8acb7417"
     },
     {
       "name": "editor/DomMapper.js",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/editor/DomMapper.js",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/DomMapper.js",
       "sha256": "fa201d406fd84cfbaff3c8cba71cdc98621f313a9e92df4f5d8a9215c30cfbd1"
     },
     {
       "name": "editor/DragDropManager.js",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/editor/DragDropManager.js",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/DragDropManager.js",
       "sha256": "0c038a09d75241069a4df2c3b6779f3b341c71a8cf2692ae55770238966b83a5"
     },
     {
       "name": "editor/LayoutRenderer.js",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/editor/LayoutRenderer.js",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/LayoutRenderer.js",
       "sha256": "96daf618e2038d231e610794f6b70bb70f5e97f1d2c4c42dd05b2e21a749e884"
     },
     {
       "name": "editor/PropertyEditor.js",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/editor/PropertyEditor.js",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/PropertyEditor.js",
       "sha256": "49fdb253bb55c6bea9ec71a1c2223a227fff0d43290d40edea5aaddbc12e1c34"
     },
     {
       "name": "editor/ThemeData.js",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/editor/ThemeData.js",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/ThemeData.js",
       "sha256": "381fc4fce7785b5e72440a61765dca9167f8e359c7181e9dc414080abb4f6260"
     },
     {
       "name": "editor/ThemeEngine.js",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/editor/ThemeEngine.js",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/ThemeEngine.js",
       "sha256": "d6355675ad2711855f59293cd2bff5f52e6ba13126e5b2074ec34eef9f6171a8"
     },
     {
       "name": "editor/UndoRedoManager.js",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/editor/UndoRedoManager.js",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/UndoRedoManager.js",
       "sha256": "41e9582b45ebaa04ba0b0e11f80707f7cda63a3c4e2b503496a84d68c6ce008c"
     },
     {
       "name": "editor/VisualEditor.js",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/editor/VisualEditor.js",
-      "sha256": "e0873eb8414c4573014092768b3f238a77f70f5e01cae6e937f6a68663688293"
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/VisualEditor.js",
+      "sha256": "2a6f9d87a6e6982905d553af2f7b632115ddddde7d669bd64ef1984a9084f1d2"
     },
     {
       "name": "editor/visual-editor.css",
-      "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/editor/visual-editor.css",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/visual-editor.css",
       "sha256": "3cc1047b176d8dc72be61da6e086e493b5ee62096970a1a81a3ab88c53826c5a"
     }
-  ],
-  "apk": {
-    "version": "2.3",
-    "versionCode": 2,
-    "url": "https://pub-3822da2feac648169ff4c92946512bf6.r2.dev/base.apk",
-    "sha256": "6b440cd50f7c27cc374277cd7683f73f619a0b8c28e1eacadd9e414dd0f71302",
-    "force": true
-  }
+  ]
 }
