@@ -1,7 +1,14 @@
 {
-  "version": "9.9.18",
-  "versionCode": 26,
+  "version": "9.9.20",
+  "versionCode": 28,
   "forceUpdate": true,
+  "apk": {
+    "version": "1.1",
+    "versionCode": 3,
+    "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/base.apk",
+    "sha256": "c125801d373202faaed0c798efd169e5867fdc8bb5466dc8daee4ea9bf5d72e0",
+    "force": true
+  },
   "files": [
     {
       "name": "index.html",
@@ -17,6 +24,16 @@
       "name": "style.css",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/style.css",
       "sha256": "0198745281b3c7bf0bdbf9c7e133ad3cf82b6dd2a0c076da99802595b295b398"
+    },
+    {
+      "name": "map.js",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/map.js",
+      "sha256": "dec3918d401a163377cf2a72c7f4fe8ccd1e8c30ab229786143972f5754523c7"
+    },
+    {
+      "name": "map.css",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/map.css",
+      "sha256": "986f1e5d8b6df8d0d85d6a36476a6a4c36a5622d1fc2dbb04875fd2b0193a177"
     },
     {
       "name": "editor/ComponentRegistry.js",
