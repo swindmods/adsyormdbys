@@ -4,9 +4,9 @@
   "forceUpdate": true,
   "apk": {
     "version": "1.1",
-    "versionCode": 4,
+    "versionCode": 5,
     "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/base.apk",
-    "sha256": "fdefabfba910e89af940bdcaf271de620225f9bdb8d6076a85bf1fd4651a41a7",
+    "sha256": "74b924cdf6dff04454e6f1e10774e42ce58a015dec553b76e38ed2132ecab7f4",
     "force": true
   },
   "files": [
