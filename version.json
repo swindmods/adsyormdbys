@@ -3,10 +3,10 @@
   "versionCode": 32,
   "forceUpdate": true,
   "apk": {
-    "version": "1.2",
-    "versionCode": 3,
+    "version": "1.1",
+    "versionCode": 4,
     "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/base.apk",
-    "sha256": "2358c57805a4239122cfa6259327cde8a2f60c944b632ed4d68db467ee3f14a5",
+    "sha256": "26a356317b69c730e7f7c41a2ab5e541f44c5b65d4f15ff882673e8e0608203d",
     "force": true
   },
   "files": [
