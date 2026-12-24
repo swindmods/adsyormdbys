@@ -225,6 +225,10 @@
 
     window.onLoginError = function (message) {
       setLoginLoading(false);
+      // Sürüm kuralına takılan eski uygulama bu hatayı alır
+      if (/Kullanıcı kaydı yazılamadı/.test(message || "") && /permission denied/i.test(message)) {
+        message = "Uygulamanın eski sürümünü kullanıyorsun. Giriş için güncellemen gerekiyor, yöneticinle iletişime geç.";
+      }
       showLoginError(message || "Giriş başarısız. Bilgilerinizi kontrol edin.");
     };
 
