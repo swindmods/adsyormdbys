@@ -864,6 +864,33 @@
     map.addChild(mk);
     return mk;
   }
+  // ---------------------------------------------------------------- diğer kuryeler
+  var couriers = [], couriersAt = 0, courierMks = {}, COURIER_STALE = 60000, COURIER_GONE = 600000;
+  function renderCouriers() {
+    if (!mapReady) return;
+    var seen = {}, passed = Date.now() - couriersAt;
+    couriers.forEach(function (c) {
+      var age = c.age + passed;
+      if (age > COURIER_GONE) return;
+      var m = courierMks[c.id];
+      if (!m) {
+        var el = document.createElement("div"); el.className = "kv-courier";
+        el.innerHTML = '<span class="kv-courier-name"></span><span class="kv-courier-dot"></span>';
+        m = courierMks[c.id] = { el: el, mk: addMarker(el, [c.lng, c.lat], { z: 1500, passive: true }) };
+      } else m.mk.update({ coordinates: [c.lng, c.lat] });
+      var stale = age > COURIER_STALE;
+      m.el.classList.toggle("stale", stale);
+      m.el.firstChild.textContent = (c.name || "Kurye") + (stale ? " · " + Math.round(age / 60000) + " dk önce" : "");
+      seen[c.id] = 1;
+    });
+    Object.keys(courierMks).forEach(function (id) {
+      if (seen[id]) return;
+      try { map.removeChild(courierMks[id].mk); } catch (e) {}
+      delete courierMks[id];
+    });
+  }
+  window.kvOnCouriers = function (list) { couriers = list || []; couriersAt = Date.now(); renderCouriers(); };
+  setInterval(renderCouriers, 15000);
   function tapStop(s) { var n = Date.now(); if (n - lastStopTap < 350) return; lastStopTap = n; focusStop(s); }
   function renderStopMarkers() {
     if (!mapReady) return;
@@ -943,6 +970,7 @@
   function fitAll() {
     var pts = stops.map(function (s) { return s.ll; });
     var pos = myPos(); if (pos) pts.push(pos);
+    couriers.forEach(function (c) { if (courierMks[c.id]) pts.push([c.lng, c.lat]); });
     if (!pts.length || !map) return;
     setMode("free");
     if (pts.length === 1) { camSet({ center: pts[0], zoom: 16, duration: 500 }); return; }
@@ -1202,7 +1230,7 @@ schemeLayer = createSchemeLayer(appliedTheme);
     mapReady = true;
     diag("");
     if (disp.ready) { meEl.style.visibility = "visible"; firstFix(); }
-    renderStopMarkers(); planStops(true); requestRoute("init");
+    renderStopMarkers(); renderCouriers(); planStops(true); requestRoute("init");
     resizeSoon();
 
     try { ui.canvas.addEventListener("webglcontextlost", function (ev) { try { ev.preventDefault(); } catch (x) {} diag("<b>WebGL bağlamı kayboldu</b><span>Haritayı yeniden açın.</span>", true); }, true); } catch (x) {}

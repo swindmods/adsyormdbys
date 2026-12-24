@@ -2540,6 +2540,9 @@
           if (window.Android && typeof Android.clearSavedLogin === "function") {
             Android.clearSavedLogin();
           }
+          if (window.Android && typeof Android.kvStopSharing === "function") {
+            Android.kvStopSharing();
+          }
           if (window.Android && typeof Android.logout === "function") {
             Android.logout();
           }

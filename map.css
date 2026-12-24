@@ -127,3 +127,9 @@
 .kv-dark .kv-me-arrow path { fill: #e3ecff; stroke: #e3ecff; }
 .kv-me.kv-me-moving .kv-me-nav { opacity: 1; }
 .kv-me.kv-me-moving .kv-me-dot, .kv-me.kv-me-moving .kv-me-acc, .kv-me.kv-me-moving .kv-me-cone-wrap { opacity: 0; }
+
+/* Diğer kuryeler: isim etiketi + nokta (nokta koordinatın üstünde durur) */
+.kv-courier { display: flex; flex-direction: column; align-items: center; gap: 3px; transform: translate(-50%, calc(-100% + 8px)); white-space: nowrap; }
+.kv-courier-name { padding: 3px 8px; border-radius: 999px; background: #151c2c; color: #fff; font-size: 12px; font-weight: 700; box-shadow: 0 1px 6px rgba(0,0,0,.3); }
+.kv-courier-dot { width: 16px; height: 16px; border-radius: 50%; background: #f97316; border: 3px solid #fff; box-sizing: border-box; box-shadow: 0 1px 5px rgba(0,0,0,.35); }
+.kv-courier.stale { opacity: .55; }
