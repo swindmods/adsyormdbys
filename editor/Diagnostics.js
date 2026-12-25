@@ -159,8 +159,8 @@
   var KIND = {
     kod: ["Uygulama hatası", ""], cokme: ["Uygulama kapandı", ""], dosya: ["Dosya eksik", "version.json listesi ve GitHub'daki dosya"],
     siparis: ["Sipariş işlemi", "java/OrderManager.java"], internet: ["İnternet", ""], giris: ["Giriş", "java/LoginManager.java, java/AccountManager.java"],
-    harita: ["Harita açılmadı", "map.js (loadLib) ve Yandex harita anahtarı"], rota: ["Rota çizilemedi", "map.js (requestRoute)"],
-    adres: ["Adres arama", "editor/AddressFinder.js ve Yandex anahtarları"], konum: ["Konum", "java/LocationController.java"],
+    harita: ["Harita açılmadı", "map.js (loadLib) ve Google anahtarı"], rota: ["Rota çizilemedi", "map.js (requestRoute)"],
+    adres: ["Adres arama", "editor/AddressFinder.js ve Google anahtarı"], konum: ["Konum", "java/LocationController.java"],
     guncelleme: ["Güncelleme", "java/UpdateManager.java ve version.json"], not: ["Kurye bildirdi", ""]
   };
   var rows = null, listing = false;

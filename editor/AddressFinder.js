@@ -1,17 +1,16 @@
 /*
  * AddressFinder — koordinatsız siparişin yerini adres satırından bulur.
  *  1) Adresi parçalar: mahalle, sokak/cadde, bina no, işletme ya da bina adı.
- *  2) Yandex Geocoder (sokak + no) ve Yandex Geosuggest (işletme, bina adı) ile arar.
+ *  2) Google Geocoding (sokak + no) ve Google Places (işletme, bina adı) ile arar.
  *  3) Dükkândan 9 km'den uzak sonuçları yok sayar.
  *  4) Tek ve net sonuç varsa kullanır; birden fazla olasılık varsa kuryeye sorar.
- * Yandex sonuçları yalnızca uygulama açıkken bellekte durur, kaydedilmez.
+ * Google sonuçları yalnızca uygulama açıkken bellekte durur, kaydedilmez.
  * Kuryenin haritadan elle işaretlediği yerler telefonda saklanır.
  */
 (function () {
   "use strict";
   var CFG = {
-    geocoderKey: "4eb2190c-7310-47d1-ac56-f413723525b6",
-    suggestKey: "8cbbcfd4-4bc5-4e51-8b8b-88672ed8aee7",
+    googleKey: "AIzaSyC0XcCpZSb4dYt5wJowwt3WBx5CI0yllZk",
     shop: [39.491511, 39.753373],      // dükkân [boylam, enlem]
     city: "Erzincan",
     radius: 9000,                      // metre, kuş uçuşu
@@ -291,68 +290,71 @@
   }
 
   // ------------------------------------------------------------------ istek
-  // APK: Java üzerinden (tarayıcı kısıtına takılmaz). Web: doğrudan, engellenirse Worker üzerinden.
-  var waitNative = {}, seq = 0, proxy = false;
-  window.kvGeoResult = function (id, code, body) { var w = waitNative[id]; if (!w) return; delete waitNative[id]; w(code, body); };
+  // Google'a doğrudan sorulur (anahtar uygulamanın adresine kısıtlı, o yüzden Java üzerinden gitmez)
   var memo = {}, memoN = 0, budget = 99;
-  function http(url) {                                          // aynı soru oturumda bir kez sorulur; tek adres günlük hakkı bitiremez
-    if (memo[url]) return memo[url];
+  function http(url, mask, body) {                              // aynı soru oturumda bir kez sorulur; tek adres günlük hakkı bitiremez
+    var k = url + (body ? JSON.stringify(body) : "");
+    if (memo[k]) return memo[k];
     if (budget <= 0) return Promise.reject(fail("budget"));
     budget--;
     if (++memoN > 400) { memo = {}; memoN = 1; }
-    var p = memo[url] = send(url); p.catch(function () { delete memo[url]; });
+    var p = memo[k] = send(url, mask, body); p.catch(function () { delete memo[k]; });
     return p;
   }
-  function send(url) {
-    return new Promise(function (ok, no) {
-      var over = false, t = setTimeout(function () { end(no, fail("net")); }, 12000);
-      function end(fn, v) { if (over) return; over = true; clearTimeout(t); fn(v); }
-      function got(code, body) {
-        if (code === 200) { try { return end(ok, JSON.parse(body)); } catch (e) { return end(no, fail("net")); } }
-        var e = fail(code === 401 || code === 403 ? "key" : code === 429 ? "limit" : "net"); e.code = code; if (e.kind === "key" && window.KVDiag) KVDiag.report("adres", "Yandex anahtarı reddedildi (HTTP " + code + ")");
-        try { var j = JSON.parse(body); e.text = j.message || j.error || ""; } catch (x) {}
-        end(no, e);
-      }
-      if (window.Android && !window.PWA_MODE && typeof Android.geoGet === "function") {
-        var id = "g" + (++seq); waitNative[id] = got; Android.geoGet(id, url); return;
-      }
-      function go(u) { return fetch(u, { credentials: "omit" }).then(function (r) { return r.text().then(function (b) { got(r.status, b); }); }); }
-      var via = "geo?u=" + encodeURIComponent(url);
-      (proxy ? go(via) : go(url).catch(function () { return go(via).then(function () { proxy = true; }); })).catch(function () { end(no, fail("net")); });
-    });
+  function send(url, mask, body) {
+    var ctl = window.AbortController ? new AbortController() : null, t = setTimeout(function () { if (ctl) ctl.abort(); }, 12000);
+    var h = { "X-Goog-Api-Key": CFG.googleKey, "X-Goog-FieldMask": mask }; if (body) h["Content-Type"] = "application/json";
+    return fetch(url, { method: body ? "POST" : "GET", headers: h, body: body ? JSON.stringify(body) : undefined, credentials: "omit", signal: ctl ? ctl.signal : undefined }).then(function (r) {
+      return r.text().then(function (x) {
+        clearTimeout(t); var j = null; try { j = JSON.parse(x); } catch (e) {}
+        if (r.ok && j) return j;
+        var e = fail(r.status === 401 || r.status === 403 ? "key" : r.status === 429 ? "limit" : r.status === 404 ? "none" : "net");
+        e.code = r.status; e.text = j && j.error && j.error.message || "";
+        if (e.kind === "key" && window.KVDiag) KVDiag.report("adres", "Google anahtarı reddedildi (HTTP " + r.status + ")");
+        throw e;
+      });
+    }).catch(function (e) { clearTimeout(t); if (e.kind === "none") return {}; throw e.kind ? e : fail("net"); });
   }
   function fail(kind) { var e = new Error(kind); e.kind = kind; return e; }
   function q(o) { return Object.keys(o).map(function (k) { return k + "=" + encodeURIComponent(o[k]); }).join("&"); }
 
-  function comp(list, kind) {
-    var hit = (list || []).filter(function (c) { return String(c.kind).toLowerCase() === kind; });
-    return hit.length ? hit[hit.length - 1].name : "";
+  var PARTS = "location,formattedAddress,addressComponents,types";
+  // Google cevabını kodun kalanının kullandığı biçime çevirir. kind: house | street | district | other
+  function place(g) {
+    var c = g.addressComponents || [], ty = g.types || [], l = g.location;
+    function part(t) { var h = c.filter(function (x) { return (x.types || []).indexOf(t) >= 0; })[0]; return h ? h.longText || h.shortText : ""; }
+    var street = part("route"), house = part("street_number").replace(/^\s*no\s*[:.]?\s*/i, "").replace(/(\d)\s+([A-Za-z])$/, "$1$2"), dis = [part("administrative_area_level_4"), part("neighborhood")].filter(Boolean);
+    var broad = ty.some(function (t) { return /^(locality|political|country|postal_code|administrative_area.*|neighborhood)$/.test(t); });
+    var kind = house && street ? "house" : ty.indexOf("route") >= 0 ? "street" : broad ? "district" : "other";
+    return { title: street ? street + (house ? ", No:" + house : "") : String(g.formattedAddress || "").split(",")[0], sub: (dis[0] ? dis[0] + " Mah." : "") || g.formattedAddress || "", districts: dis, street: street, house: house,
+      kind: kind, guess: kind === "house" && g.granularity !== "ROOFTOP", ll: l && isFinite(l.latitude) ? [l.longitude, l.latitude] : null };
   }
+  // param: { geocode: metin | "lng,lat" } ya da { uri: Google yer kimliği }
   function geocode(param) {
-    var p = { apikey: CFG.geocoderKey, lang: "tr_TR", format: "json", results: 15 }, b = box(), k;
-    if (!param.uri) { p.bbox = b[0] + "," + b[1] + "~" + b[2] + "," + b[3]; p.rspn = 1; }
-    for (k in param) p[k] = param[k];
-    return http("https://geocode-maps.yandex.ru/v1/?" + q(p)).then(function (j) {
-      var arr = j && j.response && j.response.GeoObjectCollection && j.response.GeoObjectCollection.featureMember || [];
-      return arr.map(function (f) {
-        var g = f.GeoObject || {}, md = g.metaDataProperty && g.metaDataProperty.GeocoderMetaData || {}, c = md.Address && md.Address.Components || [];
-        var pos = String(g.Point && g.Point.pos || "").split(" ").map(Number);
-        var dis = (c.filter(function (x) { return x.kind === "district"; })).map(function (x) { return x.name; });
-        return { title: g.name || md.text || "", sub: dis.concat(g.description || "").filter(Boolean)[0] || "", districts: dis, street: comp(c, "street"), house: comp(c, "house"),
-          kind: String(md.kind || "").toLowerCase(), prec: String(md.precision || "").toLowerCase(), ll: pos.length === 2 && isFinite(pos[0]) && isFinite(pos[1]) ? pos : null };
-      }).filter(function (r) { return inside(r.ll); });
+    var b = box(), t = param.geocode, m = /^(-?\d+\.\d+),(-?\d+\.\d+)$/.exec(t || "");
+    if (param.uri) return http("https://places.googleapis.com/v1/places/" + encodeURIComponent(param.uri) + "?languageCode=tr", PARTS).then(function (j) { return j.location ? [place(Object.assign({ granularity: "ROOFTOP" }, j))].filter(function (r) { return inside(r.ll); }) : []; });
+    var url = m ? "location/" + m[2] + "," + m[1] + "?languageCode=tr" : "address/" + encodeURIComponent(t) + "?languageCode=tr&regionCode=TR&locationBias.rectangle.low.latitude=" + b[1] + "&locationBias.rectangle.low.longitude=" + b[0] + "&locationBias.rectangle.high.latitude=" + b[3] + "&locationBias.rectangle.high.longitude=" + b[2];
+    return http("https://geocode.googleapis.com/v4/geocode/" + url, PARTS.split(",").concat("granularity").map(function (x) { return "results." + x; }).join(",")).then(function (j) {
+      return (j.results || []).map(place).filter(function (r) { return m || inside(r.ll); });
     });
   }
+  // types: "biz" işletme, "street" / "street,house" yol ve kapı, boş: hepsi
   function suggest(text, types) {
-    var b = box();
-    return http("https://suggest-maps.yandex.ru/v1/suggest?" + q({ apikey: CFG.suggestKey, text: text, lang: "tr", results: 10, types: types || "biz,geo", highlight: 0, print_address: 1, attrs: "uri",
-      bbox: b[0] + "," + b[1] + "~" + b[2] + "," + b[3], ull: CFG.shop.join(","), strict_bounds: 1 })).then(function (j) {
-      return (j && j.results || []).map(function (r) {
-        var d = r.distance && Number(r.distance.value), tags = r.tags || [], co = r.address && r.address.component || [];
-        function part(kind) { return co.filter(function (c) { return (c.kind || []).indexOf(kind) >= 0; }).map(function (c) { return c.name; }); }
-        return { title: r.title && r.title.text || "", sub: r.address && r.address.formatted_address || r.subtitle && r.subtitle.text || "", uri: r.uri || "", biz: tags.indexOf("business") >= 0,
-          area: tags.some(function (t) { return /^(locality|province|area|country|region|district)$/.test(t); }), m: isFinite(d) ? d : null,
-          street: part("STREET")[0] || "", house: part("HOUSE")[0] || "", districts: part("DISTRICT") };
+    var kinds = types === "biz" ? ["establishment"] : types ? (/house/.test(types) ? ["route", "street_address", "premise"] : ["route"]) : null, at = { latitude: CFG.shop[1], longitude: CFG.shop[0] };
+    var body = { input: text, languageCode: "tr", regionCode: "TR", origin: at, locationRestriction: { circle: { center: at, radius: CFG.radius } } };
+    if (kinds) body.includedPrimaryTypes = kinds;
+    var f = "suggestions.placePrediction.";
+    return http("https://places.googleapis.com/v1/places:autocomplete", f + "placeId," + f + "structuredFormat.mainText.text," + f + "structuredFormat.secondaryText.text," + f + "types," + f + "distanceMeters", body).then(function (j) {
+      return (j.suggestions || []).map(function (s) {
+        var p = s.placePrediction || {}, sf = p.structuredFormat || {}, main = sf.mainText && sf.mainText.text || "", sub = sf.secondaryText && sf.secondaryText.text || "", ty = p.types || [];
+        var biz = ty.indexOf("establishment") >= 0 || ty.indexOf("point_of_interest") >= 0, bits = (biz ? sub : main + ", " + sub).split(",").map(function (x) { return x.trim(); });
+        var ri = -1; bits.some(function (x, i) { if (/(cad|cd|sok|sk|bulv|blv|bul)[a-zığüşöç]*\.?(\s|$)/i.test(x) && !/mah(\.|alle)/i.test(x)) { ri = i; return true; } });
+        if (ri < 0 && ty.indexOf("route") >= 0) ri = 0;
+        var rd = ri >= 0 ? bits[ri] : "", no = /\s*no\s*[:.]?\s*(\d[\w\/ -]*)$/i.exec(rd), nx = bits[ri + 1] || "";
+        var house = no ? no[1].trim() : /^(no\s*[:.]?\s*)?\d+[a-z]?(\/\w+)?$/i.test(nx) ? nx.replace(/^no\s*[:.]?\s*/i, "") : "";
+        var mah = bits.filter(function (x, i) { return i !== ri && i !== ri + 1 && x !== main && !/\/|erzincan/i.test(x) && !/\d/.test(x); })[0] || "";
+        return { title: main, sub: sub.replace(/,?\s*(\d{5}\s*)?[^,]*\/\s*Erzincan.*$/i, "") || sub, uri: p.placeId || "", biz: biz, area: !biz && ty.some(function (t) { return /^(locality|political|country|administrative_area.*|neighborhood|postal_code)$/.test(t); }),
+          m: isFinite(p.distanceMeters) ? p.distanceMeters : null, street: no ? rd.slice(0, no.index).trim() : rd, house: house, districts: mah ? [mah.replace(/\s+mah(\.|allesi)?$/i, "")] : [] };
       }).filter(function (r) { return r.title && !r.area && (r.m == null || r.m <= CFG.radius); });
     });
   }
@@ -374,11 +376,11 @@
   function uniq(list) {
     var out = [];
     list.forEach(function (c) {
-      if (!out.some(function (o) { return o.ll && c.ll ? hav(o.ll, c.ll) < 120 : plain(o.title + o.sub) === plain(c.title + c.sub); })) out.push(c);
+      if (!out.some(function (o) { return o.ll && c.ll ? hav(o.ll, c.ll) < 120 : plain(o.title + o.sub) === plain(c.title + c.sub) && (o.m == null || c.m == null || Math.abs(o.m - c.m) < 25); })) out.push(c);
     });
     return out;
   }
-  // Yazılan yol adı (a) ile Yandex'in yol adı aynı mı: 0 değil, 1 birebir, arası benzer
+  // Yazılan yol adı (a) ile Google'ın yol adı aynı mı: 0 değil, 1 birebir, arası benzer
   function sameRoad(a, street) {
     var A = words(a.roadName), B = words(street), num = function (x) { return /\d/.test(x); }, mah = a.mah ? words(a.mah) : [];
     if (!B.length || A.filter(num).join() !== B.filter(num).join()) return 0;      // 1. Sokak ile 186/1. Sokak ayrı yerler
@@ -407,20 +409,20 @@
         var st = c.street || (c.kind === "street" ? c.title : "");
         if (c.biz || !st) return;
         c.s = sameRoad(a, st); if (!c.s) return;
-        c.road = st; c.t = rank(c, a); all.push(c);
+        c.road = st; c.t = rank(c, a); if (c.guess && c.t === 3) { c.t = 2.9; c.mid = true; c.how = "Kapı numarası tahmini"; } all.push(c);
       });
     }
-    function where(c) {                                         // 1: yazılan mahalle, 0: Yandex mahalle vermiyor (ana cadde), -1: başka mahalle
+    function where(c) {                                         // 1: yazılan mahalle, 0: Google mahalle vermiyor (ana cadde), -1: başka mahalle
       if (!a.mah || !c.districts.length) return a.mah ? 0 : 1;
       var w = words(a.mah).join("");
       return Math.max.apply(null, c.districts.map(function (d) { return words(d).join("") === w ? 1 : sim(a.mah, d) >= 0.85 ? 0.5 : -1; }));   // Atatürk ile Ulalar Atatürk ayrı
     }
-    function good() { return all.some(function (c) { return c.t === 3 && c.s >= 0.95 && where(c) >= 0; }); }
+    function good() { return all.some(function (c) { return c.t >= 2.9 && c.s >= 0.95 && where(c) >= 0; }); }
     function ask1(text) { return geocode({ geocode: text }).then(function (r) { raw.push(r); add(r); }); }
-    // Kapı no Yandex'te yoksa caddenin ortasını değil, aynı taraftaki komşu numaraların arasını ver
+    // Kapı no Google'da yoksa caddenin ortasını değil, aynı taraftaki komşu numaraların arasını ver
     function neighbours() {
       var n = parseInt(a.no, 10), hits = [];
-      if (!n || !all.length && !raw.length || all.some(function (c) { return c.t === 3 && where(c) >= 0; })) return;
+      if (!n || !all.length && !raw.length || all.some(function (c) { return c.t >= 2.9 && where(c) >= 0; })) return;
       function batch(steps) {
         return Promise.all(steps.filter(function (d) { return n + d > 0; }).map(function (d) {
           return geocode({ geocode: [CFG.city, a.mah && a.mah + " Mahallesi", a.road, n + d].filter(Boolean).join(", "), results: 5 }).then(function (l) {
@@ -432,7 +434,7 @@
         if (!hits.length) return;
         hits.sort(function (x, y) { return Math.abs(x.d) - Math.abs(y.d); });
         var up = hits.filter(function (h) { return h.d > 0; })[0], down = hits.filter(function (h) { return h.d < 0; })[0], h = hits[0], c = Object.assign({}, h.c);
-        c.how = a.no + " numara Yandex'te yok, en yakını No:" + (n + h.d);
+        c.how = a.no + " numara Google'da yok, en yakını No:" + (n + h.d);
         if (up && down && hav(up.c.ll, down.c.ll) < 250) {
           var k = -down.d / (up.d - down.d); c.ll = [0, 1].map(function (i) { return down.c.ll[i] + (up.c.ll[i] - down.c.ll[i]) * k; });
           c.how = (n + down.d) + " ile " + (n + up.d) + " numara arası"; c.title = c.street + ", No:" + a.no + " civarı";
@@ -453,7 +455,7 @@
     }).then(function () {
       var out = { doubt: false, why: "" };
       if (!all.length) {
-        // Cadde Yandex'te başka adla kayıtlı olabilir (Fevzipaşa Cad. -> Recep Tayyip Erdoğan Bul.): kendiliğinden kullanma, sor
+        // Cadde Google'da başka adla kayıtlı olabilir (Fevzipaşa Cad. -> Recep Tayyip Erdoğan Bul.): kendiliğinden kullanma, sor
         // "Migros Halitpaşa Cad": yol adının önünde işletme adı kalmış olabilir
         var w0 = a.roadName.split(/\s+/);
         for (var i = 1; i < w0.length && !a.again; i++) {
@@ -465,14 +467,16 @@
         }
         if (/\d/.test(a.roadName)) return null;
         out.list = uniq((raw[a.mah ? 1 : 0] || []).filter(function (c) { return c.street && (a.no ? c.kind === "house" && houseNo(c.house) === houseNo(a.no) : c.kind === "street"); })).slice(0, 3);
-        out.list.forEach(function (c) { c.near = !a.no; c.how = "Yandex bu adı buraya bağlıyor"; });
-        out.doubt = true; out.why = "Bu cadde Yandex'te başka adla kayıtlı olabilir";
+        out.list.forEach(function (c) { c.near = !a.no; c.how = "Google bu adı buraya bağlıyor"; });
+        out.doubt = true; out.why = "Bu cadde Google'da başka adla kayıtlı olabilir";
         return out.list.length ? out : null;
       }
       var w = Math.max.apply(null, all.map(where)), list = all.filter(function (c) { return where(c) === w; });
       if (w < 0) { out.doubt = true; out.why = "Yazılan mahallede yok, başka mahallede var"; }
       var top = Math.max.apply(null, list.map(function (c) { return c.s; }));
       if (top >= 0.95) list = list.filter(function (c) { return c.s >= 0.95; }); else if (top < 0.87) { out.doubt = true; out.why = out.why || "Adı tam tutmuyor"; }
+      // Kapısı bulunan sokağın "yalnız sokak" hali ayrı seçenek sayılmaz
+      list = list.filter(function (c) { return c.t >= 2.9 || !list.some(function (d) { return d.t >= 2.9 && plain(d.road) === plain(c.road) && (!c.districts.length || !d.districts.length || d.districts.some(function (x) { return plain(c.districts.join(" ")).indexOf(plain(x)) >= 0; })); }); });
       // Mahalle başına en iyi sonuç. Mahallesi verilmeyen sonuç ana caddedir, tek yer sayılır.
       var groups = {}, order = [], main = !/\d/.test(a.roadName) && list.some(function (c) { return !c.districts.length; });
       list.forEach(function (c) { var k = main ? plain(c.road) : plain(c.districts.join(" ")) || "-"; if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(c); });
@@ -485,23 +489,51 @@
       });
       // Uzun caddede numara bulunamadıysa ortasına kendiliğinden gönderme: her numara aynı noktaya çıkar
       if (a.no && out.list.length === 1 && out.list[0].t === 1 && /[cb]/.test(a.roadType) && !out.doubt) {
-        out.doubt = true; out.why = a.no + " numara Yandex'te bulunamadı"; out.list[0].sub = "Caddenin ortası, kapıyı müşteriye sor"; out.list[0].how = "";
+        out.doubt = true; out.why = a.no + " numara Google'da bulunamadı"; out.list[0].sub = "Caddenin ortası, kapıyı müşteriye sor"; out.list[0].how = "";
       }
       // Yakın numara karşı tarafta ya da ekli bir dükkânsa ("150" yerine "149A") uzun caddede yeri tutmayabilir: sor
       if (a.no && out.list.length === 1 && out.list[0].t === 2 && /[cb]/.test(a.roadType) && !out.doubt && (parseInt(houseNo(out.list[0].house), 10) - parseInt(a.no, 10)) % 2) {
-        out.doubt = true; out.why = a.no + " numara Yandex'te bulunamadı"; out.list[0].how = "Yakın numara, emin değil";
+        out.doubt = true; out.why = a.no + " numara Google'da bulunamadı"; out.list[0].how = "Yakın numara, emin değil";
       }
       if (out.list.length > 1 || out.list[0].ll) return out;
       return resolve(out.list[0]).then(function (c) { if (!c || !inside(c.ll)) return null; return out; });
     });
   }
-  // Yandex ana caddelerde mahalle vermez, aynı numara caddenin başka mahalledeki ucunda çıkabilir.
+  // Noktanın bulunduğu mahalle
+  function at(ll) { return geocode({ geocode: ll[0].toFixed(6) + "," + ll[1].toFixed(6), kind: "district", results: 1 }).then(function (l) { return l[0] && l[0].districts || []; }, function (e) { if (e.kind === "net" || e.kind === "budget") return []; throw e; }); }
+  function inQuarter(mah, d) { return d.some(function (x) { return sim(mah, x) >= 0.85; }); }
+  // Google'ın kapı numaraları bazı caddelerde karışık. 44 ile 45 karşılıklı olmalı: aralarında 250 m'den fazla varsa numaraya güvenme.
+  function opposite(road, a) {
+    var c = road && road.list.length === 1 && !road.doubt ? road.list[0] : null, n = parseInt(a.no, 10);
+    if (!c || !c.ll || !(c.t > 2.5) || !n || !/[cb]/.test(a.roadType)) return Promise.resolve(road);
+    function side(k) {
+      return k < 1 ? Promise.resolve(null) : geocode({ geocode: [CFG.city, a.road, k].join(", "), results: 5 }).then(function (l) {
+        return l.filter(function (v) { return v.kind === "house" && parseInt(houseNo(v.house), 10) === k && sameRoad(a, v.street) >= 0.85; })[0] || null;
+      }, function (e) { if (e.kind === "net" || e.kind === "budget") return null; throw e; });
+    }
+    return side(n + 1).then(function (o) { return o || side(n - 1); }).then(function (o) {
+      var far = o && hav(o.ll, c.ll); if (!o || far < 250) return road;
+      var on = houseNo(o.house), alt = { title: o.street + ", No:" + a.no + " civarı", sub: "No:" + on + " ile karşılıklı olmalı", ll: o.ll, near: true, how: "Karşısındaki No:" + on + "'e göre", t: 2.8, districts: [], street: o.street };
+      function both() {
+        c.sub = "Google'ın gösterdiği yer"; c.how = "";
+        road.list = [alt, c]; road.doubt = true; road.why = "Google'da " + a.no + " ile " + on + " numara birbirinden " + dist(far) + " uzak, biri yanlış";
+        return road;
+      }
+      var mah = a.mah && fullQuarter(a.mah); if (!mah) return both();
+      return Promise.all([at(alt.ll), at(c.ll)]).then(function (d) {   // yazılan mahalle hangisini tutuyor?
+        var x = inQuarter(mah, d[0]), y = inQuarter(mah, d[1]);
+        if (x === y) return both();
+        if (x) road.list = [alt];
+        return road;
+      });
+    });
+  }
+  // Google ana caddelerde mahalle vermez, aynı numara caddenin başka mahalledeki ucunda çıkabilir.
   // Bulunan noktanın mahallesi yazılanla tutmuyorsa (120 m çevresi dahil) kendiliğinden kullanma, sor.
   function sameQuarter(road, a) {
     var c = road && road.list.length === 1 && !road.doubt ? road.list[0] : null, mah = a.mah && fullQuarter(a.mah);
     if (!c || !mah || !c.ll || c.districts.length) return Promise.resolve(road);
-    function at(ll) { return geocode({ geocode: ll[0].toFixed(6) + "," + ll[1].toFixed(6), kind: "district", results: 1 }).then(function (l) { return l[0] && l[0].districts || []; }, function (e) { if (e.kind === "net" || e.kind === "budget") return []; throw e; }); }
-    function ok(d) { return d.some(function (x) { return sim(mah, x) >= 0.85; }); }
+    function ok(d) { return inQuarter(mah, d); }
     return at(c.ll).then(function (d) {
       if (!d.length || ok(d)) return road;
       var x = c.ll[0], y = c.ll[1], dx = 120 / 85580, dy = 120 / 110540;
@@ -600,9 +632,9 @@
     return list.filter(function (c) { var k = c.street && !c.biz && !c.ll ? plain(c.street + c.districts.join("")) : plain(c.title + c.sub); if (seen[k]) return false; seen[k] = 1; return true; });
   }
   function relax(a) {
-    if (a.road && !a.place) return Promise.resolve(null);       // sokak yazıyor ama Yandex'te yok: ilgisiz yer önerme
+    if (a.road && !a.place) return Promise.resolve(null);       // sokak yazıyor ama Google'da yok: ilgisiz yer önerme
     var full = detail(a.raw), tries = 0;
-    // 1) Site / TOKİ blokları: "Taksim Toki 1.Etap K6-3" -> Yandex "K 6. Tipi 1. Etap, No:3"
+    // 1) Site / TOKİ blokları: "Taksim Toki 1.Etap K6-3" -> Google "K 6. Tipi 1. Etap, No:3"
     function blocks() {
       var want = numbers(full); if (!want.length || a.road) return Promise.resolve(null);
       return geocode({ geocode: CFG.city + ", " + full }).then(function (r) {
@@ -642,7 +674,7 @@
       var target = placeName(full.slice(m.index + m[0].length)).name, mark = owner(full.slice(0, m.index).trim());
       return (target ? name(target, true) : Promise.resolve(null)).then(function (r) {
         return r || name(mark, true, "near").then(function (x) {
-          return x || !/\s/.test(mark) ? x : suggest(mark).then(function (l) {   // "yeni adliye" -> "Erzincan Adalet Sarayı": adı tutmuyor ama Yandex tek sonuç veriyor
+          return x || !/\s/.test(mark) ? x : suggest(mark).then(function (l) {   // "yeni adliye" -> "Erzincan Adalet Sarayı": adı tutmuyor ama Google tek sonuç veriyor
             l = l.filter(function (c) { return c.biz; }); return l.length && l.length < 4 ? ask(l, "\"" + mark + "\" için bulunanlar") : null;
           });
         });
@@ -663,7 +695,7 @@
       var i = 0;
       return (function next() { return i >= list.length ? Promise.resolve(null) : name(list[i++], false).then(function (r) { return r || next(); }); })();
     }
-    // Kelime kelime sor, bulunanları adın tamamına göre puanla: Yandex'in tanımadığı yazım hataları için
+    // Kelime kelime sor, bulunanları adın tamamına göre puanla: Google'ın tanımadığı yazım hataları için
     function pieces() {
       var text = without(full, DESC).replace(/\s*,\s*/g, " ").replace(/\S*\d\S*/g, " ").replace(/\s+/g, " ").trim(), w = text.split(/[\s,;()]+/).filter(function (x) { return plain(x).length > 3; });
       if (w.length < 2 || w.length > 5) return Promise.resolve(null);
@@ -683,7 +715,7 @@
   function score(r) { return !r ? -1 : { found: 5, near: 4, ask: r.weak ? 1 : 3, none: 0 }[r.st] || 0; }
   function once(a) {
     return look(a).then(function (r) {
-      if (r.st === "none" && a.road && !r.why) r.why = "Bu sokak Yandex'te bulunamadı.";
+      if (r.st === "none" && a.road && !r.why) r.why = "Bu sokak Google'da bulunamadı.";
       return r.st === "none" || r.weak ? relax(a).then(function (x) {
         if (x && x.ll && a.road && a.no) x = ask([{ title: x.title, sub: x.how || "", ll: x.ll, past: true }], "Yazılan cadde bulunamadı, tarifteki yer bu olabilir");   // açık adres dururken işletmeye kendiliğinden gitme
         if (!(score(x) > score(r))) return r; if (r.only && x.st === "ask") x.list = x.list.slice(0, 9).concat(r.only); return x; }) : r;
@@ -734,7 +766,7 @@
     }).then(function (r) { budget = 99; return r; }, function (e) { budget = 99; throw e; });
   }
   function look(a) {
-    return (a.road ? searchRoad(a).then(function (x) { if (x) a.checked = true; return sameQuarter(x, a); }) : Promise.resolve(null)).then(function (road) {
+    return (a.road ? searchRoad(a).then(function (x) { if (x) a.checked = true; return opposite(x, a); }).then(function (x) { return sameQuarter(x, a); }) : Promise.resolve(null)).then(function (road) {
       var name = a.place || (!a.road && !a.mah ? a.raw : "");
       if (road && road.list.length === 1 && !road.doubt && !road.list[0].near) return one(road.list[0]);
       // Açık adres (cadde + kapı no) yazıyorsa yer o adrestir: yanındaki işletme adı ancak tariftir, aramaya karışmaz
@@ -754,10 +786,10 @@
           return p.weak.length ? loose(p.weak) : { st: "none" };
         }
         // İşletme yazılan caddenin üstündeyse caddenin ortası değil işletmenin kendisi kullanılır
-        var on = p.strong.filter(function (c) { return c.biz && c.street && sameRoad(a, c.street) >= 0.85; });
+        var on = uniq(p.strong.filter(function (c) { return c.biz && c.street && sameRoad(a, c.street) >= 0.85; }));
         if (on.length === 1 && on[0].s >= 0.88) return resolve(on[0]).then(function (r) { return r && inside(r.ll) ? one(r, false, "Sokak ve işletme adı tuttu") : ask(on.concat(rl), "Emin olamadım, seç"); });
-        if (on.length) return ask(on, "Bu caddede birden fazla var");
-        if (a.no) return one(rl[0]);                             // kapı no Yandex'te yok: en yakın bina, başka yerdeki işletme değil
+        if (on.length) return ask(on, on.length > 1 ? "Bu caddede birden fazla var" : "Adı tam tutmuyor, burası mı?");
+        if (a.no) return one(rl[0]);                             // kapı no Google'da yok: en yakın bina, başka yerdeki işletme değil
         if (p.strong.length === 1 && p.strong[0].s >= 0.88 && rl.length === 1 && !road.doubt) {
           return resolve(p.strong[0]).then(function (r) {        // sokak ile işletme aynı yerdeyse işletmenin noktası daha kesin
             return r && inside(r.ll) && hav(r.ll, rl[0].ll) < 700 ? one(r, false, "Sokak ve işletme adı tuttu") : r && inside(r.ll) ? ask([rl[0], r], "Sokak ve işletme farklı yerlerde") : one(rl[0]);
@@ -801,7 +833,7 @@
       if (!e.kind) try { console.error("[Adres]", e); } catch (x) {}
     }).then(function () { running = false; setTimeout(pump, 150); });
   }
-  // Kendi teslimatlarından öğrenir: müşterinin gönderdiği konum ve kuryenin teslim ettiği nokta. Yandex sonucu yazılmaz.
+  // Kendi teslimatlarından öğrenir: müşterinin gönderdiği konum ve kuryenin teslim ettiği nokta. Google sonucu yazılmaz.
   var LEARN = "kv_address_learn_v1", seen = {}, known = {};
   try { known = JSON.parse(localStorage.getItem(LEARN) || "{}") || {}; } catch (e) {}
   function oldKey(text) { return plain(detail(text)).replace(/ /g, ""); }
@@ -858,7 +890,7 @@
     return { groups: g, sure: sure || mine || null, mine: !sure && !!mine };
   }
   function whoText(c) { return c.who.length > 1 ? c.who.length + " kurye burada teslim etti" : (c.who[0].me ? "Sen" : c.who[0].by) + (c.who[0].me ? " burada teslim ettin" : " burada teslim etti"); }
-  // Önce ortak kayıt, sonra Yandex; ikisi uyuşmazsa sorulur
+  // Önce ortak kayıt, sonra Google; ikisi uyuşmazsa sorulur
   function search(text, customer) {
     return shared(text).then(function (l) {
       var j = judge(l);
@@ -868,7 +900,7 @@
         if (!opts.length) return r;
         if (r.ll) {
           if (opts.some(function (o) { return hav(o.ll, r.ll) < 120; }) || !opts.some(function (o) { return o.fix; }) && r.st === "found") return r;
-          return ask(opts.concat({ title: r.title || "Yandex'in bulduğu yer", sub: "", how: r.how, ll: r.ll, past: true }), "Kuryenin teslim ettiği yer farklı");
+          return ask(opts.concat({ title: r.title || "Google'ın bulduğu yer", sub: "", how: r.how, ll: r.ll, past: true }), "Kuryenin teslim ettiği yer farklı");
         }
         return ask(opts.concat(r.list || []), r.why || "Kuryelerin teslim ettiği yer");
       });
@@ -897,13 +929,7 @@
     return r || null;
   }
   function road(ll) {                                           // dükkândan yol mesafesi (diğer siparişlerdeki hesapla aynı)
-    var k = ll[0].toFixed(5) + "," + ll[1].toFixed(5), d = dists[k];
-    if (d && (d.t || Date.now() - d.at < 60000)) return d.t || "Mesafe hesaplanıyor...";
-    dists[k] = { at: Date.now() };
-    fetch("https://router.project-osrm.org/route/v1/driving/" + CFG.shop.join(",") + ";" + k + "?overview=false").then(function (r) { return r.json(); }).then(function (j) {
-      dists[k].t = j.routes && j.routes[0] ? dist(j.routes[0].distance) : "Rota bulunamadı"; changed();
-    }).catch(function () { dists[k].t = "~" + dist(hav(CFG.shop, ll) * 1.3); changed(); });
-    return "Mesafe hesaplanıyor...";
+    return "~" + dist(hav(CFG.shop, ll) * 1.3);
   }
   // Sipariş listesini koordinatla tamamlar. auto: aranmamışları kendiliğinden ara
   function fill(orders, auto) {
@@ -928,7 +954,7 @@
     if (!o._loc) return "";
     var t = { idle: ["Bu siparişte konum yok", "Konumu bul"], busy: ["Konum adresten aranıyor", ""], found: ["Konum adresten bulundu", "Değiştir"], pin: ["Senin işaretlediğin yer", "Değiştir"], known: [o._locHow || "Önceki siparişlerden biliniyor", "Değiştir"],
       near: ["Yaklaşık konum. " + (o._locHow || ""), "Değiştir"], ask: [o._locN + " olası yer var", "Birini seç"], none: ["Adresten konum bulunamadı", "Elle bul"],
-      err: [o._locErr === "key" ? "Yandex anahtarı çalışmıyor" : o._locErr === "limit" ? "Günlük arama sınırı doldu" : "Konum aranamadı, internet yok", "Elle bul"] }[o._loc];
+      err: [o._locErr === "key" ? "Google anahtarı çalışmıyor" : o._locErr === "limit" ? "Günlük arama sınırı doldu" : "Konum aranamadı, internet yok", "Elle bul"] }[o._loc];
     return '<div class="kv-loc kv-loc-' + o._loc + '"><span>' + esc(t[0]) + "</span>" + (t[1] ? '<button type="button" data-loc="' + esc(o.id) + '">' + t[1] + "</button>" : "") + "</div>";
   }
 
@@ -959,7 +985,7 @@
     if (sheet.list) { box.innerHTML = rows(sheet.list) || '<p class="courier-empty">9 km içinde böyle bir yer yok. Haritadan işaretleyebilirsin.</p>'; return; }
     if (!r || r.st === "busy") note = "Adresten aranıyor...";
     else if (r.list) { box.innerHTML = '<p class="kv-loc-why">' + esc(r.why) + "</p>" + rows(r.list); return; }
-    else if (r.st === "err") note = r.kind === "key" ? "Yandex anahtarı kabul edilmedi. Haritadan işaretleyebilirsin." : r.kind === "limit" ? "Yandex'in günlük arama sınırı doldu. Haritadan işaretleyebilirsin." : "İnternet bağlantısı yok ya da Yandex'e ulaşılamadı.";
+    else if (r.st === "err") note = r.kind === "key" ? "Google anahtarı kabul edilmedi. Haritadan işaretleyebilirsin." : r.kind === "limit" ? "Google'ın günlük arama sınırı doldu. Haritadan işaretleyebilirsin." : "İnternet bağlantısı yok ya da Google'a ulaşılamadı.";
     else if (r.st === "none") note = (r.why || "Adresten bulunamadı.") + " Yukarıya yazarak ara ya da haritadan işaretle.";
     else note = "Şu an kullanılan: " + (r.title || "") + (r.how ? " (" + r.how + ")" : "") + ". Doğru değilse yukarıya yazıp ara.";
     box.innerHTML = '<p class="courier-empty">' + esc(note) + "</p>";
@@ -1050,18 +1076,18 @@
   function openTest() {
     close(); budget = 99; memo = {};
     var el = document.createElement("div"); el.id = "addressSheet"; el.className = "courier-backdrop";
-    el.innerHTML = '<section class="courier-sheet" role="dialog" aria-modal="true" aria-label="Adres dene"><div class="courier-head"><div><h2>Adres dene</h2><p>Siparişlere dokunmaz. Uygulamanın kullandığı yoldan gerçek Yandex\'e sorar.</p></div>' +
+    el.innerHTML = '<section class="courier-sheet" role="dialog" aria-modal="true" aria-label="Adres dene"><div class="courier-head"><div><h2>Adres dene</h2><p>Siparişlere dokunmaz. Uygulamanın kullandığı yoldan gerçek Google\'e sorar.</p></div>' +
       '<button type="button" class="courier-close" aria-label="Kapat">✕</button></div><div class="kv-loc-keys"><p data-k="g">Geocoder anahtarı: deneniyor</p><p data-k="s">Geosuggest anahtarı: deneniyor</p></div>' +
       '<form><input class="kv-loc-q" id="kvLocT" autocomplete="off" placeholder="Örnek: İnönü Mah. Ordu Cad. No 14" aria-label="Adres"><button class="kv-loc-go" type="submit">Konumu bul</button></form><div class="courier-list"></div></section>';
     var me = sheet = { el: el, key: "", list: null, input: el.querySelector("input") }, out = el.querySelector(".courier-list"), go = el.querySelector(".kv-loc-go");
     function why(e) {
-      return (e.kind === "key" ? "Yandex kabul etmedi" : e.kind === "limit" ? "Günlük sınır dolmuş" : "Yandex'e ulaşılamadı") + (e.code ? " (" + e.code + (e.text ? ", " + e.text : "") + ")" : "");
+      return (e.kind === "key" ? "Google kabul etmedi" : e.kind === "limit" ? "Günlük sınır dolmuş" : "Google'a ulaşılamadı") + (e.code ? " (" + e.code + (e.text ? ", " + e.text : "") + ")" : "");
     }
     function key(k, name, p) {
       var row = el.querySelector('[data-k="' + k + '"]');
       p.then(function (r) { row.className = "ok"; row.textContent = name + ": çalışıyor"; }, function (e) { row.className = "bad"; row.textContent = name + ": " + why(e); });
     }
-    key("g", "Geocoder anahtarı", geocode({ geocode: CFG.city, results: 1 })); key("s", "Geosuggest anahtarı", suggest("market"));
+    key("g", "Adres araması", geocode({ geocode: CFG.city, results: 1 })); key("s", "İşletme araması", suggest("market"));
     el.addEventListener("click", function (e) { if (e.target === el || e.target.closest(".courier-close")) close(); });
     el.querySelector("form").addEventListener("submit", function (e) {
       e.preventDefault(); var v = me.input.value.trim(); if (!v || go.disabled) return;
