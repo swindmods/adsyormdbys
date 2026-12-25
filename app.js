@@ -1104,6 +1104,7 @@
     if (rawWaiting) window.setBekleyenOrders(rawWaiting);
   });
   document.addEventListener("click", function (e) {
+    if (window.KVAddress && e.target.closest && e.target.closest("#adminAddressTest")) { KVAddress.test(); return; }
     var b = e.target.closest && e.target.closest("[data-loc]");
     if (!b || !window.KVAddress) return;
     var id = b.getAttribute("data-loc");

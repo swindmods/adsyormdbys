@@ -4489,3 +4489,12 @@ body:not(.anim-off-micro) .settings-item.kv-ui-box:active { transform: none; }
 .kv-loc-more { display: flex; gap: 8px; margin-top: 14px; }
 .kv-loc-more > * { flex: 1; display: grid; place-items: center; min-height: 48px; box-sizing: border-box; border: 1px solid var(--line, #dfe3ea); border-radius: 13px; background: transparent; color: inherit; font: inherit; font-size: 14px; font-weight: 600; text-decoration: none; }
 #addressSheet.is-busy .courier-list { opacity: .5; pointer-events: none; }
+.kv-loc-keys { margin-bottom: 12px; }
+.kv-loc-keys p { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+.kv-loc-keys .ok { color: #17803f; }
+.kv-loc-keys .bad { color: #d0342c; }
+.kv-loc-go { width: 100%; min-height: 48px; margin-bottom: 14px; border: 0; border-radius: 13px; background: var(--blue, #2f7fc6); color: #fff; font: inherit; font-size: 15px; font-weight: 700; }
+.kv-loc-go:disabled { opacity: .5; }
+.kv-loc-res { display: flex; flex-direction: column; gap: 7px; }
+.kv-loc-res small { font-size: 13px; line-height: 1.4; color: var(--muted, #6f7785); }
+.kv-loc-res .courier-row { text-decoration: none; box-sizing: border-box; }

@@ -1,39 +1,39 @@
 {
   "version": "9.9.29",
-  "versionCode": 37,
+  "versionCode": 39,
   "forceUpdate": true,
   "apk": {
     "version": "1.1",
     "versionCode": 6,
     "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/base.apk",
-    "sha256": "c6d3419a5bd0bc3742628bcbe0af8076d02e82dde7f1ac36baa524d10a49d198",
+    "sha256": "b03fbdf5fd2f5757e4af885fe5f82f5a47ad54d7a5c206329888471708a976db",
     "force": true
   },
   "files": [
     {
       "name": "index.html",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/index.html",
-      "sha256": "6539ce66eadceb4e5d6026ff41dda407589e23075a6fedfad2fc325b31f6c8cd"
+      "sha256": "633e089e6200e67e0959796e48b1eaad19d7c3c505893eafffc6f08b468cc6dc"
     },
     {
       "name": "app.js",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/app.js",
-      "sha256": "2fba08fc65f8c3afe95ac6ec780d28b7287f1b05b23971af1a8c07f0c1e83c78"
+      "sha256": "80b46abec55639bc5450a8270ee0787681ea8a349411b9883a8bc9482809e51d"
     },
     {
       "name": "style.css",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/style.css",
-      "sha256": "bd628ad4a248dd3f0f6732498959b12a98718753c22e43a896a547ccd34e95cc"
+      "sha256": "f02b7603263039a08b4d45b526efe67910e47355625d0e449c8a8fcaa04f8295"
     },
     {
       "name": "map.js",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/map.js",
-      "sha256": "b865afc2a92de31b9d130155baf57cd65dddb419deca638e280aff40c8b2abea"
+      "sha256": "5d6969b273d6eaf1c446bba1c903c5e1d5503e43f53675cc5442c3d8c8e5f82d"
     },
     {
       "name": "map.css",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/map.css",
-      "sha256": "42791e162bc91efa00c417363040b397a7d754caf35fbe7ce746d5783ff37eaf"
+      "sha256": "669db89fc4edae759e774fc9a13f6da2299e292b1b1f09a019b8ffbbf678839d"
     },
     {
       "name": "editor/lucide.min.js",
@@ -118,7 +118,7 @@
     {
       "name": "editor/AddressFinder.js",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/AddressFinder.js",
-      "sha256": "b68ebf82f31f125a4ca9e806488ea6d4e41d636a1be8d948dcc772f7c62396fe"
+      "sha256": "a30c48c10c4867cc1c409078c7465ef85dcb10f71bd7d04d098d51a94b7e05d2"
     }
   ]
 }

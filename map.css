@@ -154,3 +154,4 @@
 .kv-pick-pin path { fill: var(--kv-pin-next, #d93025); stroke: #fff; stroke-width: 1.5; }
 .kv-pick-pin circle { fill: #fff; }
 button.kv-li-no { width: 100%; border: 0; font: inherit; text-align: left; color: inherit; }
+.kv-picking .kv-mk, .kv-picking .kv-mk * { pointer-events: none !important; }   /* işaretlerken dokunuş iğnelere değil haritaya gitsin */

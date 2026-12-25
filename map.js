@@ -976,6 +976,7 @@
 
   // ---------------------------------------------------------------- kamera yardımcıları
   function fitAll() {
+    if (picking) return;                                     // yer işaretlenirken harita yerinden oynamasın
     var pts = stops.map(function (s) { return s.ll; });
     var pos = myPos(); if (pos) pts.push(pos);
     couriers.forEach(function (c) { if (courierMks[c.id]) pts.push([c.lng, c.lat]); });
