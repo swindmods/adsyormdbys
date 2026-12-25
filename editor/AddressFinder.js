@@ -1,0 +1,434 @@
+/*
+ * AddressFinder — koordinatsız siparişin yerini adres satırından bulur.
+ *  1) Adresi parçalar: mahalle, sokak/cadde, bina no, işletme ya da bina adı.
+ *  2) Yandex Geocoder (sokak + no) ve Yandex Geosuggest (işletme, bina adı) ile arar.
+ *  3) Dükkândan 9 km'den uzak sonuçları yok sayar.
+ *  4) Tek ve net sonuç varsa kullanır; birden fazla olasılık varsa kuryeye sorar.
+ * Yandex sonuçları yalnızca uygulama açıkken bellekte durur, kaydedilmez.
+ * Kuryenin haritadan elle işaretlediği yerler telefonda saklanır.
+ */
+(function () {
+  "use strict";
+  var CFG = {
+    geocoderKey: "4eb2190c-7310-47d1-ac56-f413723525b6",
+    suggestKey: "8cbbcfd4-4bc5-4e51-8b8b-88672ed8aee7",
+    shop: [39.491511, 39.753373],      // dükkân [boylam, enlem]
+    city: "Erzincan",
+    radius: 9000                       // metre, kuş uçuşu
+  };
+  var PINS = "kv_address_pins_v1";
+
+  // ------------------------------------------------------------------ yazı
+  var FOLD = { "ı": "i", "ş": "s", "ğ": "g", "ü": "u", "ö": "o", "ç": "c", "â": "a", "î": "i", "û": "u" };
+  // Harf sayısını değiştirmeden küçük harfe ve Türkçe işaretsiz hale çevirir
+  function fold(s) {
+    var out = "", str = String(s || "");
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charAt(i).toLocaleLowerCase("tr-TR").charAt(0) || " ";
+      out += FOLD[c] || c;
+    }
+    return out;
+  }
+  function plain(s) { return fold(s).replace(/[^a-z0-9]+/g, " ").trim(); }
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function lev(a, b) {
+    var p = [], i, j;
+    for (j = 0; j <= b.length; j++) p[j] = j;
+    for (i = 1; i <= a.length; i++) {
+      var prev = p[0]; p[0] = i;
+      for (j = 1; j <= b.length; j++) { var t = p[j]; p[j] = Math.min(p[j] + 1, p[j - 1] + 1, prev + (a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1)); prev = t; }
+    }
+    return p[b.length];
+  }
+  function near1(a, b) {                                       // iki kelimenin benzerliği; sayılar birebir tutmalı
+    if (a === b) return 1;
+    if (/\d/.test(a) || /\d/.test(b)) return 0;
+    if (a.length >= 4 && b.indexOf(a) === 0 || b.length >= 4 && a.indexOf(b) === 0) return 0.9;
+    var n = Math.max(a.length, b.length), r = 1 - lev(a, b) / n;
+    return n < 4 || r < 0.7 ? 0 : r;
+  }
+  var KINDW = /^(mahallesi|mahalle|mah|mh|caddesi|cadde|cad|cd|sokagi|sokak|sok|sk|bulvari|bulvar|bulv|blv|yolu|apartmani|apartman|apt|sitesi|site|ve|the)$/;
+  function words(s) { var w = plain(s).split(" ").filter(Boolean), c = w.filter(function (x) { return !KINDW.test(x); }); return c.length ? c : w; }
+  // aranan ad (q) bulunan adda (t) ne kadar geçiyor: 0..1
+  function sim(q, t, whole) {
+    var a = words(q), b = words(t);
+    if (!a.length || !b.length) return 0;
+    if (a.join("") === b.join("")) return 1;
+    var hit = 0;
+    a.forEach(function (x) { hit += Math.max.apply(null, b.map(function (y) { return near1(x, y); })); });
+    var cover = hit / a.length;
+    return whole ? cover * (0.7 + 0.3 * Math.min(1, a.length / b.length)) : cover;
+  }
+  function roadType(s) { var f = " " + plain(s) + " "; return / (sokagi|sokak|sok|sk) /.test(f) ? "s" : / (caddesi|cadde|cad|cd) /.test(f) ? "c" : / (bulvari|bulvar|bulv|blv) /.test(f) ? "b" : ""; }
+
+  // ------------------------------------------------------------------ adresi parçala
+  var MAH = "(?:mahallesi|mahalle|mah|mh)", ROAD = "(?:caddesi|cadde|cad|cd|sokagi|sokak|sok|sk|bulvari|bulvar|bulv|blv)";
+  var LONG = { s: "Sokak", c: "Caddesi", b: "Bulvarı" };
+  function parse(raw) {
+    var s = String(raw || "").replace(/[\r\n]+/g, ", ").replace(/\s+/g, " ").trim();
+    s = s.replace(/(\d)(?=(?:sokak|sokağı|sok|sk|cadde|caddesi|cad|cd|mahallesi|mah|mh)\b)/gi, "$1 ");
+    var f = fold(s), used = [], out = { raw: s, mah: "", road: "", no: "", place: "", roads: [] }, m, re;
+    function cut(from, to) { used.push([from, to]); }
+    // Bir ekin (Mah., Sk.) solundaki ad: ayırıcıya ya da önceki parçaya kadar, en çok 4 kelime
+    function before(end, floor) {
+      var i = end, spaces = 0;
+      while (i > floor) {
+        var c = f.charAt(i - 1);
+        if (/[,;()\/\-–:]/.test(c)) break;
+        if (c === "." && !/\d/.test(f.charAt(i - 2) || "")) break;
+        if (c === " " && i < end && ++spaces > 4) break;
+        i--;
+      }
+      return [i, s.slice(i, end).replace(/^[\s.]+|\s+$/g, "")];
+    }
+    var floor = 0;
+    re = new RegExp("\\b" + MAH + "\\b\\.?", "g");
+    if ((m = re.exec(f))) {
+      var b = before(m.index, 0), name = b[1];
+      if (name) { out.mah = name; floor = m.index + m[0].length; cut(b[0], floor); }
+    }
+    re = new RegExp("\\b" + ROAD + "\\b\\.?", "g");
+    var end = 0;
+    while ((m = re.exec(f))) {
+      var fl = m.index >= floor ? Math.max(floor, end) : end, r = before(m.index, fl), nm = r[1].replace(/^(?:no|\d+\s*(?:kat|daire))\s+/i, "");
+      if (!plain(nm)) continue;
+      end = m.index + m[0].length;
+      out.roads.push({ name: nm.replace(/\.$/, "").trim(), type: roadType(m[0]), end: end });
+      cut(r[0], end);
+    }
+    if (out.roads.length) {
+      // "Ordu Cad. 512. Sok. No 5": numara en son yazılan yola aittir
+      var last = out.roads[out.roads.length - 1], nameOnly = last.name;
+      if (/^\d+$/.test(nameOnly)) nameOnly += ".";
+      out.road = nameOnly + " " + LONG[last.type]; out.roadName = last.name; out.roadType = last.type;
+    }
+    // Bina numarası
+    m = /\b(?:bina no|dis kapi no|kapi no|no|numara|nu)(?![a-z])\s*[:.\-]*\s*(\d+)(?:\s*\/?\s*([a-z])\b)?/.exec(f);
+    if (!m && out.roads.length) {
+      var tail = f.slice(last.end), t = /^[\s,.:]*(\d+)(?:\s*\/?\s*([a-z])\b)?(?!\s*(?:kat|\.\s*kat|daire))/.exec(tail);
+      if (t) { m = t; m.index = last.end; }
+    }
+    if (m) { out.no = m[1] + (m[2] && !/^[dk]$/.test(m[2]) ? "/" + m[2].toUpperCase() : ""); cut(m.index, m.index + m[0].length); }
+    // Kat, daire gibi yeri değiştirmeyen ayrıntılar
+    [/\b(?:kat|k)\s*[:.]?\s*-?\d+\b/g, /\b\d+\.?\s*kat\b/g, /\b(?:daire|dai|d|ic kapi no|ic kapi)\s*[:.]?\s*(?:no\s*[:.]?\s*)?\d+\b/g, /\b[a-z0-9]+\s*blok\b/g, /\bblok\s*[:.]?\s*[a-z0-9]+\b/g].forEach(function (x) {
+      while ((m = x.exec(f))) cut(m.index, m.index + m[0].length);
+    });
+    // Kalan: işletme / bina adı
+    var chars = s.split("");
+    used.forEach(function (u) { for (var i = u[0]; i < u[1]; i++) chars[i] = ","; });
+    var city = plain(CFG.city), rest = chars.join("").split(/[,;()\/]+|\s-\s/).map(function (x) {
+      return x.replace(/^[\s.:\-]+|[\s.:\-]+$/g, "");
+    }).filter(function (x) {
+      var p = plain(x);
+      return p.replace(/[^a-z]/g, "").length >= 3 && p !== city && !/^(merkez|turkiye|tr|adres|tarif|kapi|zemin|zemin kat|giris|giris kat|daire|kat)$/.test(p) && p !== "merkez " + city && p !== city + " merkez";
+    });
+    rest = rest.map(function (x) { return x.replace(new RegExp("\\s+" + CFG.city + "$", "i"), ""); });
+    var best = rest.filter(function (x) { return /\b(apt|apartman|apartmani|site|sitesi|plaza|rezidans|residence|market|otel|hotel|hastane|hastanesi|okul|okulu|lisesi|universite|universitesi|yurdu|yurt|avm|cafe|kafe|eczane|eczanesi|kuafor|oto|is merkezi|han|hani|camii|cami)\b/.test(plain(x)); })[0];
+    out.place = best || rest[0] || "";
+    // Uzun tarifler ("köprüyü geçince sağdaki mavi kapı") işletme adı sayılmaz
+    if (out.road && plain(out.place).split(" ").length > 5) out.place = "";
+    return out;
+  }
+
+  // ------------------------------------------------------------------ uzaklık
+  function hav(a, b) {
+    var D = Math.PI / 180, x = Math.sin((b[1] - a[1]) * D / 2), y = Math.sin((b[0] - a[0]) * D / 2);
+    return 12742000 * Math.asin(Math.min(1, Math.sqrt(x * x + Math.cos(a[1] * D) * Math.cos(b[1] * D) * y * y)));
+  }
+  function inside(ll) { return !!ll && hav(CFG.shop, ll) <= CFG.radius; }
+  function dist(m) { return m < 950 ? Math.max(10, Math.round(m / 10) * 10) + " m" : (m / 1000).toFixed(1).replace(".", ",") + " km"; }
+  function box() {
+    var dy = CFG.radius / 110540, dx = CFG.radius / (111320 * Math.cos(CFG.shop[1] * Math.PI / 180));
+    return [CFG.shop[0] - dx, CFG.shop[1] - dy, CFG.shop[0] + dx, CFG.shop[1] + dy].map(function (v) { return v.toFixed(5); });
+  }
+
+  // ------------------------------------------------------------------ istek
+  // APK: Java üzerinden (tarayıcı kısıtına takılmaz). Web: doğrudan, engellenirse Worker üzerinden.
+  var waitNative = {}, seq = 0, proxy = false;
+  window.kvGeoResult = function (id, code, body) { var w = waitNative[id]; if (!w) return; delete waitNative[id]; w(code, body); };
+  function http(url) {
+    return new Promise(function (ok, no) {
+      var over = false, t = setTimeout(function () { end(no, fail("net")); }, 12000);
+      function end(fn, v) { if (over) return; over = true; clearTimeout(t); fn(v); }
+      function got(code, body) {
+        if (code === 200) { try { return end(ok, JSON.parse(body)); } catch (e) { return end(no, fail("net")); } }
+        end(no, fail(code === 401 || code === 403 ? "key" : code === 429 ? "limit" : "net"));
+      }
+      if (window.Android && !window.PWA_MODE && typeof Android.geoGet === "function") {
+        var id = "g" + (++seq); waitNative[id] = got; Android.geoGet(id, url); return;
+      }
+      function go(u) { return fetch(u, { credentials: "omit" }).then(function (r) { return r.text().then(function (b) { got(r.status, b); }); }); }
+      var via = "geo?u=" + encodeURIComponent(url);
+      (proxy ? go(via) : go(url).catch(function () { return go(via).then(function () { proxy = true; }); })).catch(function () { end(no, fail("net")); });
+    });
+  }
+  function fail(kind) { var e = new Error(kind); e.kind = kind; return e; }
+  function q(o) { return Object.keys(o).map(function (k) { return k + "=" + encodeURIComponent(o[k]); }).join("&"); }
+
+  function comp(list, kind) {
+    var hit = (list || []).filter(function (c) { return String(c.kind).toLowerCase() === kind; });
+    return hit.length ? hit[hit.length - 1].name : "";
+  }
+  function geocode(param) {
+    var p = { apikey: CFG.geocoderKey, lang: "tr_TR", format: "json", results: 15 }, b = box(), k;
+    if (!param.uri) { p.bbox = b[0] + "," + b[1] + "~" + b[2] + "," + b[3]; p.rspn = 1; }
+    for (k in param) p[k] = param[k];
+    return http("https://geocode-maps.yandex.ru/v1/?" + q(p)).then(function (j) {
+      var arr = j && j.response && j.response.GeoObjectCollection && j.response.GeoObjectCollection.featureMember || [];
+      return arr.map(function (f) {
+        var g = f.GeoObject || {}, md = g.metaDataProperty && g.metaDataProperty.GeocoderMetaData || {}, c = md.Address && md.Address.Components || [];
+        var pos = String(g.Point && g.Point.pos || "").split(" ").map(Number);
+        var dis = (c.filter(function (x) { return x.kind === "district"; })).map(function (x) { return x.name; });
+        return { title: g.name || md.text || "", sub: dis.concat(g.description || "").filter(Boolean)[0] || "", districts: dis, street: comp(c, "street"), house: comp(c, "house"),
+          kind: String(md.kind || "").toLowerCase(), prec: String(md.precision || "").toLowerCase(), ll: pos.length === 2 && isFinite(pos[0]) && isFinite(pos[1]) ? pos : null };
+      }).filter(function (r) { return inside(r.ll); });
+    });
+  }
+  function suggest(text) {
+    var b = box();
+    return http("https://suggest-maps.yandex.ru/v1/suggest?" + q({ apikey: CFG.suggestKey, text: text, lang: "tr", results: 10, types: "biz,geo", highlight: 0, print_address: 1, attrs: "uri",
+      bbox: b[0] + "," + b[1] + "~" + b[2] + "," + b[3], ull: CFG.shop.join(","), strict_bounds: 1 })).then(function (j) {
+      return (j && j.results || []).map(function (r) {
+        var d = r.distance && Number(r.distance.value), tags = r.tags || [];
+        return { title: r.title && r.title.text || "", sub: r.address && r.address.formatted_address || r.subtitle && r.subtitle.text || "", uri: r.uri || "", biz: tags.indexOf("business") >= 0,
+          area: tags.some(function (t) { return /^(locality|province|area|country|region|district)$/.test(t); }), m: isFinite(d) ? d : null };
+      }).filter(function (r) { return r.title && !r.area && (r.m == null || r.m <= CFG.radius); });
+    });
+  }
+  // Önerinin koordinatı ancak seçilince alınır (kota boşa gitmesin)
+  function resolve(c) {
+    if (c.ll) return Promise.resolve(c);
+    var first = c.uri ? geocode({ uri: c.uri, results: 1 }).catch(function (e) { if (e.kind === "net") return []; throw e; }) : Promise.resolve([]);
+    return first.then(function (r) {
+      if (r[0]) return r[0];
+      var a = c.sub || c.title;
+      return geocode({ geocode: plain(a).indexOf(plain(CFG.city)) < 0 ? CFG.city + ", " + a : a, results: 1 }).then(function (x) {
+        if (!x[0] || !/^(house|street|other|entrance)$/.test(x[0].kind)) return null;
+        x[0].loose = x[0].kind !== "house"; return x[0];
+      });
+    }).then(function (r) { if (!r) return null; c.ll = r.ll; c.near = !!r.loose; return c; });
+  }
+
+  // ------------------------------------------------------------------ karar
+  function uniq(list) {
+    var out = [];
+    list.forEach(function (c) {
+      if (!out.some(function (o) { return o.ll && c.ll ? hav(o.ll, c.ll) < 120 : plain(o.title + o.sub) === plain(c.title + c.sub); })) out.push(c);
+    });
+    return out;
+  }
+  function rank(c) { return c.kind === "house" && (c.prec === "exact" || c.prec === "number") ? 3 : c.kind === "house" || c.prec === "near" || c.prec === "range" ? 2 : 1; }
+  function byRoad(a, all) {
+    var list = all.filter(function (c) {
+      var st = c.street || (c.kind === "street" ? c.title : "");
+      if (!st) return false;
+      var t = roadType(st); if (t && a.roadType && t !== a.roadType) return false;
+      c.s = sim(a.roadName, st); return c.s >= 0.8;
+    });
+    if (a.mah) {
+      var same = list.filter(function (c) { return c.districts.some(function (d) { return sim(a.mah, d) >= 0.85; }); });
+      if (same.length) { list = same; list.mah = true; }
+    }
+    var exact = list.filter(function (c) { return c.s === 1; }); if (exact.length) { exact.mah = list.mah; list = exact; }
+    return list;
+  }
+  function searchRoad(a) {
+    var parts = [CFG.city, a.mah && a.mah + " Mahallesi", a.road, a.no].filter(Boolean);
+    return geocode({ geocode: parts.join(", ") }).then(function (r) {
+      var hit = byRoad(a, r);
+      if (hit.length && (hit.mah || !a.mah)) return hit;
+      // Mahalle tutmadıysa mahallesiz de bak: müşteri mahalleyi yanlış yazmış olabilir, bu durumda kuryeye sorulur
+      return a.mah ? geocode({ geocode: [CFG.city, a.road, a.no].filter(Boolean).join(", ") }).then(function (r2) { var h = byRoad(a, r.concat(r2)); h.doubt = h.length > 0 && !h.mah; return h; }) : hit;
+    }).then(function (hit) {
+      if (!hit.length) return null;
+      // Aynı ad başka mahallelerde de varsa hepsi seçenek; aynı mahalledeyse en kesin olanı yeter
+      var groups = {}, order = [];
+      hit.forEach(function (c) { var k = plain(c.districts.join(" ")) || c.ll.map(function (v) { return v.toFixed(2); }).join(); if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(c); });
+      var list = uniq(order.map(function (k) { return groups[k].sort(function (x, y) { return rank(y) - rank(x); })[0]; })), out = { doubt: !!hit.doubt };
+      list.sort(function (x, y) { return rank(y) - rank(x); });
+      list.forEach(function (c) {
+        c.near = rank(c) < 3;
+        c.how = c.near ? (a.no ? (rank(c) === 2 ? "Yakın bina no" : "Bina no bulunamadı, sokak ortası") : "Bina no yok, sokak ortası") : "Tam adres";
+      });
+      out.list = list; return out;
+    });
+  }
+  function searchPlace(name, a) {
+    return suggest(name + (a && a.road && !a.solo ? ", " + a.road : "")).then(function (r) { return r.length || !a || !a.road ? r : suggest(name); }).then(function (r) {
+      r.forEach(function (c) { c.s = Math.max(sim(name, c.title, true), 0); c.cover = sim(name, c.title); });
+      var strong = r.filter(function (c) { return c.cover >= 0.85; }), weak = r.filter(function (c) { return c.cover >= 0.45; });
+      return { strong: uniq(strong).sort(function (x, y) { return y.s - x.s; }), weak: uniq(weak).sort(function (x, y) { return y.s - x.s; }) };
+    });
+  }
+  function one(c, near, label) { return { st: near || c.near ? "near" : "found", ll: c.ll, title: c.title, how: label || c.how || "" }; }
+  function ask(list, why) { return { st: "ask", list: list.slice(0, 8), why: why }; }
+  function settle(c, others) {                                  // tek işletme adayı: koordinatını al
+    return resolve(c).then(function (r) { return r && inside(r.ll) ? one(r, false, r.near ? "İşletmenin sokağı" : "İşletme adından bulundu") : others.length ? ask(others, "Emin olamadım, seç") : { st: "none" }; });
+  }
+  function find(raw) {
+    var a = parse(raw), name = a.place || (!a.road && !a.mah ? a.raw : "");
+    return (a.road ? searchRoad(a) : Promise.resolve(null)).then(function (road) {
+      if (road && road.list.length === 1 && !road.doubt && !road.list[0].near) return one(road.list[0]);
+      if (!name) {
+        if (!road) return { st: "none", why: a.mah && !a.road ? "Adreste yalnızca mahalle yazıyor." : "" };
+        return road.list.length === 1 && !road.doubt ? one(road.list[0]) : ask(road.list, road.doubt ? "Yazılan mahallede bulunamadı" : "Aynı adda birden fazla yer var");
+      }
+      return searchPlace(name, a).catch(function (e) { if (road) return { strong: [], weak: [] }; throw e; }).then(function (p) {
+        var rl = road ? road.list : [];
+        if (!road) {
+          if (p.strong.length === 1) return settle(p.strong[0], p.weak);
+          if (p.strong.length) return ask(p.strong, "Aynı adda birden fazla yer var");
+          return p.weak.length ? ask(p.weak, "Tam eşleşme yok, benzerleri") : { st: "none" };
+        }
+        if (p.strong.length === 1 && rl.length === 1 && !road.doubt) {
+          return resolve(p.strong[0]).then(function (r) {        // sokak ile işletme aynı yerdeyse işletmenin noktası daha kesin
+            return r && inside(r.ll) && hav(r.ll, rl[0].ll) < 700 ? one(r, false, "Sokak ve işletme adı tuttu") : r && inside(r.ll) ? ask([rl[0], r], "Sokak ve işletme farklı yerlerde") : one(rl[0]);
+          });
+        }
+        if (rl.length === 1 && !road.doubt) return one(rl[0]);
+        return ask(rl.concat(p.strong), "Aynı adda birden fazla yer var");
+      });
+    });
+  }
+
+  // ------------------------------------------------------------------ durum
+  var res = {}, queue = [], running = false, stopUntil = 0, pins = {}, dists = {};
+  try { pins = JSON.parse(localStorage.getItem(PINS) || "{}") || {}; } catch (e) {}
+  function keyOf(o) { return plain(o && o.address); }
+  function hasCoord(o) {
+    var p = String(o && o.coordinate || "").split("|"), a = parseFloat(String(p[0]).replace(",", ".")), b = parseFloat(String(p[1]).replace(",", "."));
+    return p.length === 2 && isFinite(a) && isFinite(b) && !(a === 0 && b === 0);
+  }
+  function changed() { try { document.dispatchEvent(new CustomEvent("kv-address")); } catch (e) {} }
+  function put(k, r) { r.at = Date.now(); res[k] = r; changed(); if (sheet && sheet.key === k) paint(); }
+  function start(k, text) {
+    var c = res[k];
+    if (c && c.st !== "err" || !k) return;
+    res[k] = { st: "busy" }; queue.push([k, text]); pump();
+  }
+  function pump() {
+    if (running || !queue.length) return;
+    var wait = stopUntil - Date.now(); if (wait > 0) { setTimeout(pump, wait + 50); return; }
+    running = true; var it = queue.shift();
+    find(it[1]).then(function (r) { put(it[0], r); }, function (e) {
+      if (e.kind === "limit") stopUntil = Date.now() + 300000;
+      put(it[0], { st: "err", kind: e.kind || "net" });
+      if (!e.kind) try { console.error("[Adres]", e); } catch (x) {}
+    }).then(function () { running = false; setTimeout(pump, 150); });
+  }
+  function current(o) {
+    var k = keyOf(o), pin = pins[k];
+    if (pin && inside(pin.ll)) return { st: "pin", ll: pin.ll, title: "", how: "Senin işaretlediğin yer" };
+    return res[k] || null;
+  }
+  function road(ll) {                                           // dükkândan yol mesafesi (diğer siparişlerdeki hesapla aynı)
+    var k = ll[0].toFixed(5) + "," + ll[1].toFixed(5), d = dists[k];
+    if (d && (d.t || Date.now() - d.at < 60000)) return d.t || "Mesafe hesaplanıyor...";
+    dists[k] = { at: Date.now() };
+    fetch("https://router.project-osrm.org/route/v1/driving/" + CFG.shop.join(",") + ";" + k + "?overview=false").then(function (r) { return r.json(); }).then(function (j) {
+      dists[k].t = j.routes && j.routes[0] ? dist(j.routes[0].distance) : "Rota bulunamadı"; changed();
+    }).catch(function () { dists[k].t = "~" + dist(hav(CFG.shop, ll) * 1.3); changed(); });
+    return "Mesafe hesaplanıyor...";
+  }
+  // Sipariş listesini koordinatla tamamlar. auto: aranmamışları kendiliğinden ara
+  function fill(orders, auto) {
+    return (orders || []).map(function (o) {
+      if (!o || hasCoord(o)) return o;
+      var c = Object.assign({}, o), r, k = keyOf(o);
+      if (!k) { c.distance = "Adres yok"; return c; }
+      r = current(o);
+      if (auto && (!r || r.st === "err" && r.kind === "net" && Date.now() - r.at > 60000)) { start(k, o.address); r = res[k]; }
+      c._loc = r ? r.st : "idle"; c._locHow = r && r.how || ""; c._locN = r && r.list ? r.list.length : 0; c._locErr = r && r.kind || "";
+      if (r && r.ll) { c.coordinate = r.ll[1].toFixed(6) + "|" + r.ll[0].toFixed(6); c.distance = road(r.ll); }
+      else c.distance = "Konum yok";
+      return c;
+    });
+  }
+  // Karttaki satır
+  function row(o) {
+    if (!o._loc) return "";
+    var t = { idle: ["Bu siparişte konum yok", "Konumu bul"], busy: ["Konum adresten aranıyor", ""], found: ["Konum adresten bulundu", "Değiştir"], pin: ["Senin işaretlediğin yer", "Değiştir"],
+      near: ["Yaklaşık konum. " + (o._locHow || ""), "Değiştir"], ask: [o._locN + " olası yer var", "Birini seç"], none: ["Adresten konum bulunamadı", "Elle bul"],
+      err: [o._locErr === "key" ? "Yandex anahtarı çalışmıyor" : o._locErr === "limit" ? "Günlük arama sınırı doldu" : "Konum aranamadı, internet yok", "Elle bul"] }[o._loc];
+    return '<div class="kv-loc kv-loc-' + o._loc + '"><span>' + esc(t[0]) + "</span>" + (t[1] ? '<button type="button" data-loc="' + esc(o.id) + '">' + t[1] + "</button>" : "") + "</div>";
+  }
+
+  // ------------------------------------------------------------------ seçim penceresi
+  var sheet = null, typed = 0;
+  function msg(t) { if (window.Android && Android.showMessage) Android.showMessage(t); }
+  function point(text) {                                         // "39.75, 39.49" ya da Google Haritalar bağlantısı
+    var s = String(text || ""), m = /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/.exec(s) || /[@=](-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/.exec(s) || /^\s*(-?\d{1,2}[.,]\d{3,})\s*[,;|\s]\s*(-?\d{1,3}[.,]\d{3,})\s*$/.exec(s);
+    return m ? [parseFloat(m[2].replace(",", ".")), parseFloat(m[1].replace(",", "."))] : null;
+  }
+  function savePin(k, ll) {
+    pins[k] = { ll: [+ll[0].toFixed(6), +ll[1].toFixed(6)], t: Date.now() };
+    var ks = Object.keys(pins); if (ks.length > 300) ks.sort(function (a, b) { return pins[a].t - pins[b].t; }).slice(0, ks.length - 300).forEach(function (x) { delete pins[x]; });
+    try { localStorage.setItem(PINS, JSON.stringify(pins)); } catch (e) {}
+    changed();
+  }
+  function dropPin(k) { if (!pins[k]) return; delete pins[k]; try { localStorage.setItem(PINS, JSON.stringify(pins)); } catch (e) {} }
+  function rows(list) {
+    return list.map(function (c, i) {
+      var m = c.ll ? hav(CFG.shop, c.ll) : c.m;
+      return '<button type="button" class="courier-row" data-i="' + i + '"><span class="courier-copy"><b>' + esc(c.title) + "</b><small>" + esc([c.sub && c.sub !== c.title ? c.sub : "", c.how].filter(Boolean).join(". ")) + "</small></span>" +
+        (m != null ? '<span class="kv-loc-m">' + dist(m) + "</span>" : "") + "</button>";
+    }).join("");
+  }
+  function paint() {
+    if (!sheet) return;
+    var r = res[sheet.key], box = sheet.el.querySelector(".courier-list"), note = "";
+    if (sheet.list) { box.innerHTML = rows(sheet.list) || '<p class="courier-empty">9 km içinde böyle bir yer yok. Haritadan işaretleyebilirsin.</p>'; return; }
+    if (!r || r.st === "busy") note = "Adresten aranıyor...";
+    else if (r.list) { box.innerHTML = '<p class="kv-loc-why">' + esc(r.why) + "</p>" + rows(r.list); return; }
+    else if (r.st === "err") note = r.kind === "key" ? "Yandex anahtarı kabul edilmedi. Haritadan işaretleyebilirsin." : r.kind === "limit" ? "Yandex'in günlük arama sınırı doldu. Haritadan işaretleyebilirsin." : "İnternet bağlantısı yok ya da Yandex'e ulaşılamadı.";
+    else if (r.st === "none") note = (r.why || "Adresten bulunamadı.") + " Yukarıya yazarak ara ya da haritadan işaretle.";
+    else note = "Şu an kullanılan: " + (r.title || "") + (r.how ? " (" + r.how + ")" : "") + ". Doğru değilse yukarıya yazıp ara.";
+    box.innerHTML = '<p class="courier-empty">' + esc(note) + "</p>";
+  }
+  function close() { if (!sheet) return false; clearTimeout(typed); sheet.el.remove(); sheet = null; return true; }
+  function choose(c) {
+    var s = sheet, k = s.key; if (s.busy) return; s.busy = true; s.el.classList.add("is-busy");
+    resolve(c).then(function (r) {
+      if (sheet !== s) return;
+      s.busy = false; s.el.classList.remove("is-busy");
+      if (!r || !inside(r.ll)) return msg("Bu yerin konumu alınamadı. Başka birini seç ya da haritadan işaretle.");
+      dropPin(k); close(); put(k, one(r, false, "Sen seçtin")); msg("Konum ayarlandı: " + r.title);
+    }, function () { if (sheet === s) { s.busy = false; s.el.classList.remove("is-busy"); } msg("Konum alınamadı, tekrar dene."); });
+  }
+  function onMap(k, title, ll) {
+    if (!window.KVMap || !KVMap.pick) return msg("Harita açılamadı.");
+    KVMap.pick({ title: title, start: ll || CFG.shop, done: function (p) {
+      if (!inside(p)) { msg("Bu nokta dükkândan 9 km'den uzak."); return false; }
+      savePin(k, p); msg("Konum kaydedildi."); return true;
+    } });
+  }
+  function type(v) {
+    clearTimeout(typed); v = v.trim(); var s = sheet, ll = point(v);
+    if (ll) { s.list = inside(ll) ? [{ title: "Bu noktayı kullan", sub: ll[1].toFixed(5) + ", " + ll[0].toFixed(5), ll: ll, own: true }] : []; return paint(); }
+    if (v.length < 3) { s.list = null; return paint(); }
+    typed = setTimeout(function () {
+      suggest(v).then(function (r) { if (sheet === s && s.input.value.trim() === v) { s.list = r; paint(); } }, function (e) { if (sheet === s) { s.list = null; s.el.querySelector(".courier-list").innerHTML = '<p class="courier-empty">' + (e.kind === "key" ? "Geosuggest anahtarı kabul edilmedi." : "Arama yapılamadı, tekrar dene.") + "</p>"; } });
+    }, 450);
+  }
+  function openSheet(o) {
+    close(); var k = keyOf(o); if (!k) return msg("Bu siparişte adres yazmıyor.");
+    if (!res[k] || res[k].st === "err") start(k, o.address);
+    var el = document.createElement("div"); el.id = "addressSheet"; el.className = "courier-backdrop";
+    el.innerHTML = '<section class="courier-sheet" role="dialog" aria-modal="true" aria-label="Konumu bul"><div class="courier-head"><div><h2>Hangisine gideceksin?</h2><p>' + esc(o.address) + "</p></div>" +
+      '<button type="button" class="courier-close" aria-label="Kapat">✕</button></div>' +
+      '<input class="kv-loc-q" id="kvLocQ" autocomplete="off" placeholder="İşletme, sokak ya da koordinat yaz" aria-label="Yer ara"><div class="courier-list"></div>' +
+      '<div class="kv-loc-more"><button type="button" data-map="1">Haritadan işaretle</button><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(o.address + " " + CFG.city) + '">Google\'da ara</a></div></section>';
+    sheet = { el: el, key: k, list: null, input: el.querySelector("input") };
+    el.addEventListener("click", function (e) {
+      if (e.target === el || e.target.closest(".courier-close")) return close();
+      if (e.target.closest("[data-map]")) { var r = current(o); close(); return onMap(k, o.address, r && r.ll); }
+      var b = e.target.closest("[data-i]"); if (!b) return;
+      var c = (sheet.list || res[k].list)[+b.getAttribute("data-i")];
+      if (c.own) { close(); savePin(k, c.ll); msg("Konum kaydedildi."); } else choose(c);
+    });
+    sheet.input.addEventListener("input", function () { type(this.value); });
+    document.body.appendChild(el); paint();
+  }
+
+  window.KVAddress = { fill: fill, row: row, open: openSheet, close: close, parse: parse, config: CFG, _find: find };
+})();
