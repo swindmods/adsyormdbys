@@ -1,6 +1,6 @@
 {
-  "version": "9.9.37",
-  "versionCode": 47,
+  "version": "9.9.40",
+  "versionCode": 50,
   "forceUpdate": true,
   "apk": {
     "version": "1.1",
@@ -13,7 +13,7 @@
     {
       "name": "index.html",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/index.html",
-      "sha256": "6c54ca44444f35ea4c33515959a171e1b5317b05be3de60e55988bf83dea293c"
+      "sha256": "38703d9f674dc27394852cb6ded75b7b3230ad3f07d2f67b44d7aea41e6750d5"
     },
     {
       "name": "app.js",
@@ -28,12 +28,12 @@
     {
       "name": "map.js",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/map.js",
-      "sha256": "ca74ca9b37a002886968b8d523a1088ec885e5b0f107084fb40e0dafd762af9d"
+      "sha256": "7cf14f88aa26db2341ab3c9544854c346eabe2c3edb45c8125a0df1725c27b6b"
     },
     {
       "name": "map.css",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/map.css",
-      "sha256": "6e6e21661fbdb24efb6a4c879f74510356867e7be51ec4be82e9062be08925c8"
+      "sha256": "77cc6016071009f8fceadb68e402830d8f4f812aabfc3a9696b0718008fa7828"
     },
     {
       "name": "editor/lucide.min.js",
