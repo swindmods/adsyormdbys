@@ -1095,6 +1095,22 @@
     return map[String(id)] || ["app-default", "paket_siparisi.png"];
   }
 
+  // Koordinatsız sipariş: konum durumu ve düzeltme düğmesi (editor/AddressFinder.js)
+  var rawWaiting = null, rawActive = null;
+  function locationRow(order) { return window.KVAddress ? KVAddress.row(order) : ""; }
+  function withLocation(orders, auto) { return window.KVAddress ? KVAddress.fill(orders, auto) : orders; }
+  document.addEventListener("kv-address", function () {
+    if (rawActive) window.setSurecteOrders(rawActive);
+    if (rawWaiting) window.setBekleyenOrders(rawWaiting);
+  });
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-loc]");
+    if (!b || !window.KVAddress) return;
+    var id = b.getAttribute("data-loc");
+    var o = surecteOrders.concat(bekleyenOrders).filter(function (x) { return String(x.id) === id; })[0];
+    if (o) KVAddress.open(o);
+  });
+
   function cardHtmlBekleyen(order) {
     var app = platformInfoBekleyen(order.externalAppId);
     var name = safe(order.name || "Müşteri");
@@ -1117,7 +1133,7 @@
         + '<div class="reference-customer" data-ds-part="customer"><div class="customer-name" data-ds-part="customer-name">' + name + '</div><div class="order-number" data-ds-part="order-number">#' + orderNo + '</div></div>'
         + '<div class="reference-amount" data-ds-part="amount">₺' + amount + '</div></div>',
       address:
-        '<div class="reference-address" data-ds-part="address">' + icon("map-pin") + '<span>' + address + '</span></div>',
+        '<div class="reference-address" data-ds-part="address">' + icon("map-pin") + '<span>' + address + '</span></div>' + locationRow(order),
       phone:
         phone ? '<div class="reference-detail" data-ds-part="phone-row">' + icon("phone") + '<span>' + phone + '</span></div>' : '',
       confirmation:
@@ -1174,7 +1190,8 @@
   }
 
   var applyBekleyenOrders = function (orders) {
-    bekleyenOrders = Array.isArray(orders) ? orders : [];
+    rawWaiting = Array.isArray(orders) ? orders : [];
+    bekleyenOrders = withLocation(rawWaiting, false);
     kvLoaded.bekleyen = true;
 
     renderBekleyen();
@@ -1358,7 +1375,7 @@
         + '<div class="reference-customer" data-ds-part="customer"><div class="customer-name" data-ds-part="customer-name">' + name + '</div><div class="order-number" data-ds-part="order-number">#' + orderNo + '</div></div>'
         + '<div class="reference-amount" data-ds-part="amount">₺' + amount + '</div></div>',
       address:
-        '<div class="reference-address" data-ds-part="address">' + icon("map-pin") + '<span>' + address + '</span></div>',
+        '<div class="reference-address" data-ds-part="address">' + icon("map-pin") + '<span>' + address + '</span></div>' + locationRow(order),
       phone:
         phone ? '<div class="reference-detail" data-ds-part="phone-row">' + icon("phone") + '<span>' + phone + '</span></div>' : '',
       confirmation:
@@ -1415,7 +1432,8 @@
   }
 
   var applySurecteOrders = function (orders) {
-    surecteOrders = Array.isArray(orders) ? orders : [];
+    rawActive = Array.isArray(orders) ? orders : [];
+    surecteOrders = withLocation(rawActive, true);
     kvLoaded.surecte = true;
     try { document.dispatchEvent(new CustomEvent("kv-active-orders", { detail: surecteOrders })); } catch (e) {}
 
@@ -2587,7 +2605,7 @@
         else if (name === "settings") { openSettings(); }
         else {
           closeSettings(); closeSales();
-          goToPage({ waiting: 0, active: 1, completed: 3 }[name] || 0, false);
+          goToPage({ waiting: 0, active: 1, map: 2, completed: 3 }[name] || 0, false);
         }
       } catch (e) {}
     },
@@ -2720,6 +2738,8 @@
     if (window.KV && KV.Editor && KV.Editor.isOpen && KV.Editor.isOpen()) return KV.Editor.handleBack();
     var themes = document.querySelector(".kv-th-ov");
     if (themes && !themes.hidden && getComputedStyle(themes).display !== "none") { themes.hidden = true; return true; }
+    if (window.KVAddress && KVAddress.close()) return true;
+    if (window.KVMap && KVMap.cancelPick && KVMap.cancelPick()) return true;
     if (byId("courierSheet")) { closeCourierSheet(); return true; }
     if (shown("salesSheet")) { closeSalesPaymentsSheet(); return true; }
     if (document.body.classList.contains("settings-open") || document.body.classList.contains("sales-open")) {

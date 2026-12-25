@@ -139,3 +139,18 @@
 .kv-courier-name { padding: 3px 8px; border-radius: 999px; background: var(--kv-ink, #151c2c); color: var(--kv-bg, #fff); font-size: 12px; font-weight: 700; box-shadow: 0 1px 6px rgba(0,0,0,.3); }
 .kv-courier-dot { width: 16px; height: 16px; border-radius: 50%; background: #f97316; border: 3px solid #fff; box-sizing: border-box; box-shadow: 0 1px 5px rgba(0,0,0,.35); }
 .kv-courier.stale { opacity: .55; }
+
+/* Haritadan yer işaretleme */
+.kv-pick { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 60; padding: 14px 16px; border-radius: 18px; background: var(--surface, #fff); color: var(--ink, #202633); box-shadow: 0 4px 22px rgba(0,0,0,.25); }
+.kv-pick b { font-size: 16px; }
+.kv-pick p { margin: 3px 0 12px; font-size: 13px; line-height: 1.4; color: var(--muted, #6f7785); }
+.kv-pick div { display: flex; gap: 8px; }
+.kv-pick button { flex: 1; min-height: 48px; border: 1px solid var(--line, #dfe3ea); border-radius: 13px; background: transparent; color: inherit; font: inherit; font-size: 14px; font-weight: 600; }
+.kv-pick .ok { border-color: transparent; background: var(--blue, #2f7fc6); color: #fff; }
+.kv-pick .ok:disabled { opacity: .45; }
+.kv-picking .kv-panel, .kv-picking .kv-sheet, .kv-picking .kv-swipe { display: none !important; }
+.kv-pick-pin { transform: translate(-50%, -100%); }
+.kv-pick-pin svg { display: block; filter: drop-shadow(0 2px 3px rgba(0,0,0,.35)); }
+.kv-pick-pin path { fill: var(--kv-pin-next, #d93025); stroke: #fff; stroke-width: 1.5; }
+.kv-pick-pin circle { fill: #fff; }
+button.kv-li-no { width: 100%; border: 0; font: inherit; text-align: left; color: inherit; }

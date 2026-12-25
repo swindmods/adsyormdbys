@@ -395,7 +395,7 @@
     var withC = [], without = [];
     orders.forEach(function (o) { var ll = parseCoord(o); (ll ? withC : without).push({ o: o, ll: ll }); });
     noCoord = without.map(function (x) { return x.o; });
-    var key = withC.map(function (x) { return String(x.o.id); }).sort().join("|");
+    var key = withC.map(function (x) { return x.o.id + "@" + x.ll.join(); }).sort().join("|");
     if (!force && key === plannedKey && stops.length === withC.length) { refreshStopMeta(); return false; }
     plannedKey = key; plannedWithPos = !!pos;
     withC.forEach(function (s) { s.dist = pos ? hav(pos, s.ll) : 0; });
@@ -961,7 +961,7 @@
       html += '<div class="kv-list">' + stops.map(function (s, i) {
         var legTxt = route && route.legs[i] ? fmtDist(route.legs[i].dist) + ' · ' + fmtDur(route.legs[i].dur) : fmtDist(s.dist || 0);
         return '<button type="button" class="kv-li" data-stop="' + i + '"><span class="kv-li-n">' + s.idx + '</span><span class="kv-li-t"><b>' + esc(s.o.name || "Müşteri") + '</b><small>#' + esc(s.o.orderNo || "") + ' · ' + esc(s.o.address || "") + '</small></span><span class="kv-li-d">' + legTxt + '</span></button>';
-      }).join("") + noCoord.map(function (o) { return '<div class="kv-li kv-li-no"><span class="kv-li-n">–</span><span class="kv-li-t"><b>' + esc(o.name || "Müşteri") + '</b><small>#' + esc(o.orderNo || "") + ' · koordinat yok</small></span></div>'; }).join("") + '</div>';
+      }).join("") + noCoord.map(function (o) { return '<button type="button" class="kv-li kv-li-no" data-loc="' + esc(o.id) + '"><span class="kv-li-n">–</span><span class="kv-li-t"><b>' + esc(o.name || "Müşteri") + '</b><small>#' + esc(o.orderNo || "") + ' · ' + (o._loc === "ask" ? "birden fazla yer var, seç" : o._loc === "busy" ? "konum aranıyor" : "konum yok, elle bul") + '</small></span></button>'; }).join("") + '</div>';
     }
     ui.body.innerHTML = html;
   }
@@ -1242,7 +1242,7 @@ schemeLayer = createSchemeLayer(mapTheme);
           if (Math.abs(angDiff(gestStart.az, camBearing())) > 6 || Math.abs(camPitch() - gestStart.pitch) > 6) { gestStart = null; setMode("follow"); }
         }
       },
-      onClick: function () { if (Date.now() - lastStopTap < 500) return; closeSheet(); ui.panel.classList.remove("open"); }
+      onClick: function (obj, ev) { if (picking) { pickAt(ev && ev.coordinates); return; } if (Date.now() - lastStopTap < 500) return; closeSheet(); ui.panel.classList.remove("open"); }
     }));
 
     killYandexPromo();
@@ -1372,7 +1372,48 @@ schemeLayer = createSchemeLayer(mapTheme);
   });
   window.addEventListener("resize", function () { if (map) resizeSoon(); });
 
+  // ---------------------------------------------------------------- haritadan yer işaretleme
+  var picking = null;
+  function pickAt(ll) {
+    if (!picking || !ll) return;
+    picking.ll = [ll[0], ll[1]];
+    if (picking.mk) picking.mk.update({ coordinates: picking.ll });
+    else { var el = document.createElement("div"); el.className = "kv-pick-pin"; el.innerHTML = '<svg viewBox="0 0 24 32" width="34" height="45"><path d="M12 31C12 31 23 19 23 11.5A11 11 0 0 0 1 11.5C1 19 12 31 12 31Z"/><circle cx="12" cy="11.5" r="4.2"/></svg>'; picking.mk = addMarker(el, picking.ll, { z: 5000, passive: true }); }
+    picking.bar.querySelector(".ok").disabled = false;
+    picking.bar.querySelector("b").textContent = "Doğru yer burası mı?";
+  }
+  function endPick() {
+    if (!picking) return false;
+    clearInterval(picking.wait); picking.bar.remove(); root.classList.remove("kv-picking");
+    if (picking.mk) try { map.removeChild(picking.mk); } catch (e) {}
+    picking = null; return true;
+  }
+  function pick(o) {
+    endPick();
+    if (window.KuryeApp) KuryeApp.showPage("map");
+    if (!root) return;
+    var bar = document.createElement("div"); bar.className = "kv-pick";
+    bar.innerHTML = '<b>Haritada yerine dokun</b><p>' + esc(o.title) + '</p><div><button type="button">Vazgeç</button><button type="button" class="ok" disabled>Bu yeri kullan</button></div>';
+    picking = { bar: bar, ll: null, mk: null, wait: 0 };
+    bar.addEventListener("click", function (e) {
+      var b = e.target.closest("button"); if (!b) return;
+      if (!b.classList.contains("ok")) return void endPick();
+      var ll = picking.ll; if (o.done(ll) !== false) endPick();
+    });
+    root.appendChild(bar); root.classList.add("kv-picking");
+    var go = function () { if (!mapReady || !picking) return false; closeSheet(); setMode("free"); camSet({ center: o.start, zoom: 16, bearing: 0, pitch: 0, duration: 400 }); return true; };
+    if (go()) return;
+    var mine = picking;
+    mine.wait = setInterval(function () {
+      if (picking !== mine) { clearInterval(mine.wait); return; }
+      if (go()) { clearInterval(mine.wait); return; }
+      if (ui.msg && !ui.msg.hidden) { endPick(); if (window.Android && Android.showMessage) Android.showMessage("Harita açılamadı. Yazarak ara ya da koordinat yapıştır."); }
+    }, 300);
+  }
+
   window.KVMap = {
+    pick: pick,
+    cancelPick: endPick,
     pushLocation: pushFix,
     refit: function () { if (map) fitAll(); },
     replan: function () { if (mapReady) { planStops(true); requestRoute("manual"); } },

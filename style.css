@@ -4476,3 +4476,16 @@ body:not(.anim-off-micro) .settings-item.kv-ui-box:active { transform: none; }
 .courier-admin button { min-width: 78px; min-height: 38px; border: 1px solid var(--line, #dfe3ea); border-radius: 10px; background: transparent; color: inherit; font: inherit; font-size: 13px; font-weight: 600; }
 
 .settings-item[hidden] { display: none !important; }
+
+/* Koordinatsız siparişin konumu (editor/AddressFinder.js) */
+.kv-loc { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 12px 8px 35px; min-height: 36px; font-size: 13px; line-height: 1.35; color: var(--muted, #6f7785); }
+.kv-loc span { min-width: 0; }
+.kv-loc button { flex: none; min-height: 36px; padding: 0 13px; border: 1px solid var(--line, #dfe3ea); border-radius: 10px; background: transparent; color: var(--ink, #202633); font: inherit; font-weight: 600; }
+.kv-loc-ask, .kv-loc-none, .kv-loc-err, .kv-loc-near { color: var(--ink, #202633); font-weight: 600; }
+.kv-loc-ask button { border-color: transparent; background: var(--blue, #2f7fc6); color: #fff; }
+.kv-loc-q { width: 100%; height: 48px; box-sizing: border-box; margin: 0 0 12px; padding: 0 14px; border: 1px solid var(--line, #dfe3ea); border-radius: 13px; background: transparent; color: inherit; font: inherit; font-size: 16px; }
+.kv-loc-why { margin: 0 0 3px; font-size: 13px; color: var(--muted, #6f7785); }
+.kv-loc-m { flex: none; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.kv-loc-more { display: flex; gap: 8px; margin-top: 14px; }
+.kv-loc-more > * { flex: 1; display: grid; place-items: center; min-height: 48px; box-sizing: border-box; border: 1px solid var(--line, #dfe3ea); border-radius: 13px; background: transparent; color: inherit; font: inherit; font-size: 14px; font-weight: 600; text-decoration: none; }
+#addressSheet.is-busy .courier-list { opacity: .5; pointer-events: none; }
