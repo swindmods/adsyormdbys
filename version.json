@@ -1,39 +1,44 @@
 {
-  "version": "9.9.25",
-  "versionCode": 33,
-  "forceUpdate": false,
+  "version": "9.9.27",
+  "versionCode": 35,
+  "forceUpdate": true,
   "apk": {
     "version": "1.1",
-    "versionCode": 5,
+    "versionCode": 6,
     "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/base.apk",
-    "sha256": "74b924cdf6dff04454e6f1e10774e42ce58a015dec553b76e38ed2132ecab7f4",
-    "force": false
+    "sha256": "56dbd1e074d4533152ca710bcd4f6038e6ed5d236cce8b7c011a029ba22831d0",
+    "force": true
   },
   "files": [
     {
       "name": "index.html",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/index.html",
-      "sha256": "fac59a22836680f3efae896cd972bd65e0591b4a49b2889cbc50c06368fd97a2"
+      "sha256": "0a72528d387065a9a9c9370fb84d23eee30ce30250dfc06a504f00b76d6adcd9"
     },
     {
       "name": "app.js",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/app.js",
-      "sha256": "971ac1f51e12858a23a60337b99a391cbd29bed5ce6edc41168ecf26e14ec197"
+      "sha256": "d0f7f829868f10efd03c806d9c55a6d79e78394de7b7bd13fdce7dd14b4524a7"
     },
     {
       "name": "style.css",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/style.css",
-      "sha256": "0198745281b3c7bf0bdbf9c7e133ad3cf82b6dd2a0c076da99802595b295b398"
+      "sha256": "6e0c9b185085bb59843efd88be3fa956a860d538f5b6d787f4593927d9b066f0"
     },
     {
       "name": "map.js",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/map.js",
-      "sha256": "ac263cec4e65414acda4cdbaf9c3513a00387215c910b77093eb7f9a31e44728"
+      "sha256": "cc88ed366445c4be1d0f4ed7789230bb6ee1a2007bea6dcce08a0497e72f8d9f"
     },
     {
       "name": "map.css",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/map.css",
-      "sha256": "54230680892a433b7d97a41902c9c937e778b3fcda51faa81400ddfe5d8c78b4"
+      "sha256": "ce2b2ce956fd136950596c838bef1e35dc472f59578b11ffc234b39547763a75"
+    },
+    {
+      "name": "editor/lucide.min.js",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/lucide.min.js",
+      "sha256": "e3a1d233bd89b14e1b882ea50c069d6d7855079da82c5e2bc2a37b8614cfbeb5"
     },
     {
       "name": "editor/ComponentRegistry.js",
@@ -88,7 +93,7 @@
     {
       "name": "editor/ThemeEngine.js",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/ThemeEngine.js",
-      "sha256": "d6355675ad2711855f59293cd2bff5f52e6ba13126e5b2074ec34eef9f6171a8"
+      "sha256": "ddde17c27487d2dcb13248a7cbd0eabe4dd173a4ee41fbf1d6b26a65f3ae1733"
     },
     {
       "name": "editor/UndoRedoManager.js",
@@ -103,7 +108,12 @@
     {
       "name": "editor/visual-editor.css",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/visual-editor.css",
-      "sha256": "3cc1047b176d8dc72be61da6e086e493b5ee62096970a1a81a3ab88c53826c5a"
+      "sha256": "d40b050ab280b6d7c7fc6d6dcaeeec97d3072b87b4895ba9e0ad97b9d633c681"
+    },
+    {
+      "name": "editor/DesignThemes.js",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/DesignThemes.js",
+      "sha256": "d91dd944cc815f7d1c6f96a5f0b03ce5813f35ac8d6e76501a2d36fada1c201b"
     }
   ]
 }

@@ -324,9 +324,17 @@
   function lineWC(z) { return z < 10 ? 5 : z < 14 ? 5 + (z - 10) * 1 : z < 17 ? 9 + (z - 14) * 2 : 15 + Math.min(3, z - 17) * (11 / 3); }
   // Google Maps benzeri rota renkleri: açık temada mavi/beyaz, koyu temada turkuaz/lacivert.
   function routeStyle(p, z) {
-    var w = lineW(z), wc = lineWC(z), dark = effectiveTheme() === "dark";
+    var w = lineW(z), wc = lineWC(z), dark = effectiveTheme() === "dark", P = pal;
     var casing = dark ? "#0A4F80" : "#1B0A7A";
     var primary = p && p.leg === 0;
+    if (P) {                                                 // temanın kendi harita paleti
+      if (p && p.walk) return { simplificationRate: 0, stroke: [{ color: P.route, width: 5, dash: [2, 9] }] };
+      if (p && p.dashed) return { simplificationRate: 0, stroke: [{ color: P.route, width: 4, dash: [6, 6] }, { color: P.casing, width: Math.max(wc, 8) }] };
+      return { simplificationRate: 0, stroke: [
+        { color: primary ? P.route : P.next, width: Math.round(w * 10) / 10 },
+        { color: primary ? P.casing : P.nextCasing, width: Math.round(wc * 10) / 10 }
+      ]};
+    }
     if (p && p.walk) {
       return { simplificationRate: 0, stroke: [{ color: dark ? "#02E8FF" : "#4611F5", width: 5, dash: [2, 9] }] };
     }
@@ -341,7 +349,7 @@
       { color: primary ? casing : (dark ? "#00227A" : "#2F4BE0"), width: Math.round(wc * 10) / 10 }
     ]};
   }
-  function styleKey(p, z) { return (effectiveTheme() === "dark" ? "D" : "L") + (p && p.walk ? "w" : p && p.dashed ? "d" : "s") + (p && p.leg === 0 ? "0" : "n") + Math.round(z * 4); }
+  function styleKey(p, z) { return themeKey() + (p && p.walk ? "w" : p && p.dashed ? "d" : "s") + (p && p.leg === 0 ? "0" : "n") + Math.round(z * 4); }
   function setRouteFeatures(feats) {
     if (!mapReady) return;
     var z = mlZoom();
@@ -779,7 +787,7 @@
       '<div class="kv-diag" id="kvDiag" hidden></div>' +
       '<div class="kv-dbg" id="kvDbg" hidden></div>' +
       '<div class="kv-map-btns">' +
-      '  <button type="button" class="kv-fab kv-compass" id="kvCompass" aria-label="Kuzeye çevir" hidden><svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 3l4 9h-8z" fill="#e5484d"/><path d="M12 21l-4-9h8z" fill="#8b95a5"/></svg></button>' +
+      '  <button type="button" class="kv-fab kv-compass" id="kvCompass" aria-label="Kuzeye çevir" hidden><svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 3l4 9h-8z" style="fill:var(--kv-pin-next,#e5484d)"/><path d="M12 21l-4-9h8z" style="fill:var(--kv-sub,#8b95a5)"/></svg></button>' +
       '  <button type="button" class="kv-fab" id="kvFit" aria-label="Tüm rotayı göster"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg></button>' +
       '  <button type="button" class="kv-fab kv-fab-loc" id="kvLoc" aria-label="Konumum"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="kvLocIcon"></svg></button>' +
       '</div>' +
@@ -1018,10 +1026,23 @@
     return isDark();
   }
   function effectiveTheme() { var p = getThemePref(); return p === "auto" ? (appIsDark() ? "dark" : "light") : p; }
-  var appliedTheme = null;       // haritaya en son verdiğimiz tema
+  var appliedTheme = null;       // haritaya en son verdiğimiz tema (themeKey)
+  var pal = null;                // seçili uygulama temasının harita paleti (null: özgün renkler)
+  function themeKey() { return pal ? pal.key : effectiveTheme() === "dark" ? "D" : "L"; }
+  var PAL_VARS = { route: "--kv-route", arrow: "--kv-arrow", disk: "--kv-disk", pin: "--kv-pin", pinText: "--kv-pin-t", pinNext: "--kv-pin-next", pinNextText: "--kv-pin-next-t", accent: "--kv-blue", on: "--kv-on" };
+  var UI_VARS = { bg: "--kv-bg", ink: "--kv-ink", sub: "--kv-sub", line: "--kv-line" };
+  function setVars(map, src) {
+    for (var k in map) {
+      if (src && src[k]) root.style.setProperty(map[k], src[k]); else root.style.removeProperty(map[k]);
+    }
+  }
   function applyTheme() {
     var th = effectiveTheme();
-    if (root) { root.classList.toggle("kv-dark", th === "dark"); root.classList.toggle("kv-filter", !!CFG.darkFilter); }
+    try { pal = window.KV && KV.Theme && KV.Theme.mapPalette ? KV.Theme.mapPalette(th) : null; } catch (e) { pal = null; }
+    if (root) {
+      root.classList.toggle("kv-dark", th === "dark"); root.classList.toggle("kv-filter", !!CFG.darkFilter);
+      setVars(PAL_VARS, pal); setVars(UI_VARS, pal && pal.ui);
+    }
     return th;
   }
   // Haritanın kendi temasını (theme: "dark" | "light") değiştirir.
@@ -1029,11 +1050,11 @@
   function applyMapTheme() {
     var th = applyTheme();
     if (!map || !mapReady) return "none";
-    if (appliedTheme === th) return "live";
+    if (appliedTheme === themeKey()) return "live";
     try {
       map.update({ theme: th });
       refreshSchemeLayer(th); // Özel renkler Yandex'in yerleşik temasından bağımsız güncellensin.
-      appliedTheme = th;
+      appliedTheme = themeKey();
       // Rota çizgilerini yeni temanın kontrastına göre yeniden çiz.
       routeFeats.forEach(function (r) {
         try { r.f.update({ style: routeStyle(r.props, mlZoom()) }); r.key = styleKey(r.props, mlZoom()); } catch (e) {}
@@ -1051,10 +1072,9 @@
     }
     return r;
   }
-  // Uygulama teması (ThemeEngine) değişince harita da değişsin (yalnızca "auto" modunda)
+  // Uygulama teması (ThemeEngine) değişince harita da değişsin (açık/koyu sabitlenmişse vurgu rengi uyar)
   document.addEventListener("kv-theme-change", function () {
     setTimeout(function () {
-      if (getThemePref() !== "auto") return;
       if (applyMapTheme() === "restart") {
         try { document.dispatchEvent(new CustomEvent("kv-restart-needed", { detail: { reason: "map-theme" } })); } catch (e) {}
       }
@@ -1091,6 +1111,11 @@
       railEdge:"#B9C0CA", roadText:"#4D5966", roadHalo:"#FFFFFF",
       adminText:"#46545E", adminHalo:"#F8F7F7", poiText:"#5F6B75",
       greenText:"#2E7D55"
+    };
+    if (pal) c = {
+      land: pal.land, minor: pal.minor, minorEdge: pal.edge, road: pal.road, roadEdge: pal.edge, major: pal.major, majorEdge: pal.edge,
+      building: pal.building, buildingEdge: pal.edge, park: pal.park, parkEdge: pal.park, vegetation: pal.park, water: pal.water, waterEdge: pal.water,
+      rail: pal.edge, railEdge: pal.edge, roadText: pal.text, roadHalo: pal.halo, adminText: pal.text, adminHalo: pal.halo, poiText: pal.text, greenText: pal.text
     };
     function rule(tags, element, color, opacity) {
       var st = { color: color };
@@ -1149,9 +1174,10 @@
       if (!(probe.getContext("webgl2") || probe.getContext("webgl"))) throw new Error("webgl yok");
     } catch (e) { showFatal("Bu cihazda WebGL desteklenmiyor", "Android System WebView / Chrome'u Play Store'dan güncelleyin."); return; }
 
-    appliedTheme = effectiveTheme();
+    var mapTheme = applyTheme();
+    appliedTheme = themeKey();
     var props = {
-      theme: appliedTheme,   // "dark" | "light" — koyu uygulama temasında harita da koyu açılır
+      theme: mapTheme,   // "dark" | "light" — koyu uygulama temasında harita da koyu açılır
       location: { center: CFG.startCenter, zoom: CFG.startZoom + ZO() },
       camera: { tilt: 0, azimuth: 0 },
       mode: "vector",        // eğim + dönüş yalnızca vektör modunda çalışır
@@ -1163,7 +1189,7 @@
       catch (e1) { behaviorsOn = BEH_SAFE; props.behaviors = BEH_SAFE; map = new ym.YMap(ui.canvas, props); }
 
 
-schemeLayer = createSchemeLayer(appliedTheme);
+schemeLayer = createSchemeLayer(mapTheme);
       map.addChild(schemeLayer);
 
 

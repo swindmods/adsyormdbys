@@ -4447,3 +4447,32 @@ body:not(.anim-off-micro) .settings-item.kv-ui-box:active { transform: none; }
 .kv-restart-box b { font-size: 17px; }
 .kv-restart-box p { margin: 0 0 6px; font-size: 14px; line-height: 1.45; opacity: .8; }
 .kv-restart-actions { display: flex; gap: 8px; }
+
+/* "Giriş Yap" düğmesinde bekleme halkası yalnızca giriş sırasında görünsün */
+.login-submit [hidden] { display: none !important; }
+
+/* =====================================================
+   KURYE TABLOSU / KURYE ATA
+   ===================================================== */
+.courier-backdrop { position: fixed; inset: 0; z-index: 100000; display: flex; align-items: flex-end; background: rgba(12,18,28,.5); animation: kvFade .18s ease-out; }
+.courier-sheet { width: 100%; max-height: min(78vh, 680px); overflow-y: auto; box-sizing: border-box; padding: 18px 16px calc(18px + env(safe-area-inset-bottom, 0px)); background: var(--surface, #fff); color: var(--ink, #202633); border-radius: 20px 20px 0 0; overscroll-behavior: contain; animation: courierUp .24s cubic-bezier(.2,.8,.2,1); }
+@keyframes courierUp { from { transform: translateY(100%); } }
+.courier-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.courier-head h2 { margin: 0; font-size: 19px; line-height: 1.2; color: inherit; }
+.courier-head p { margin: 4px 0 0; font-size: 13px; color: var(--muted, #6f7785); }
+.courier-close { width: 40px; height: 40px; flex: 0 0 40px; border: 1px solid var(--line, #dfe3ea); border-radius: 50%; background: transparent; color: inherit; font-size: 15px; }
+.courier-list { display: flex; flex-direction: column; gap: 7px; }
+.courier-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 8px 12px; border: 1px solid var(--line, #e8ebf0); border-radius: 13px; background: transparent; color: inherit; text-align: left; font: inherit; }
+.courier-row.is-selected { border-color: var(--blue, #4b98df); box-shadow: inset 0 0 0 1px var(--blue, #4b98df); }
+.courier-avatar { width: 38px; height: 38px; flex: 0 0 38px; display: grid; place-items: center; border-radius: 50%; background: var(--blue-soft, #edf4fb); color: var(--blue, #2f7fc6); font-size: 13px; font-weight: 700; }
+.courier-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
+.courier-copy b { font-size: 15px; font-weight: 700; }
+.courier-copy small { font-size: 12px; color: var(--muted, #6f7785); }
+.courier-check { color: var(--blue, #2f7fc6); font-weight: 700; }
+.courier-empty, .courier-admin-note { margin: 0; padding: 4px 16px 10px; font-size: 13px; line-height: 1.45; color: var(--muted, #6f7785); }
+.courier-admin-list { padding: 0 16px 12px; }
+.courier-admin { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line, #e8ebf0); color: var(--ink, #202633); }
+.courier-admin.is-hidden .courier-copy { opacity: .55; }
+.courier-admin button { min-width: 78px; min-height: 38px; border: 1px solid var(--line, #dfe3ea); border-radius: 10px; background: transparent; color: inherit; font: inherit; font-size: 13px; font-weight: 600; }
+
+.settings-item[hidden] { display: none !important; }

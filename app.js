@@ -258,7 +258,7 @@
       }
 
       titleEl.textContent = opts.title || "Bilgi";
-      msgEl.innerHTML = (opts.message || "").replace(/\n/g, "<br>");
+      msgEl.innerHTML = safe(opts.message || "").replace(/\n/g, "<br>");
       confirmBtn.textContent = opts.confirmText || "Tamam";
       if (cancelBtn) cancelBtn.textContent = opts.cancelText || "İptal";
 
@@ -295,21 +295,6 @@
 
       modal.hidden = false;
       modal.setAttribute("aria-hidden", "false");
-    }
-
-    function courierNameById(id) {
-      var map = {
-        375841: "İsa",
-        365155: "İbrahim Kılıç",
-        430967: "Umut",
-        416493: "Umut",
-        376204: "Ozan Bayrak",
-        342816: "Burhan Kayaoğlu",
-        346926: "Alperen Durmaz",
-        405870: "Kurye"
-      };
-      var n = Number(id);
-      return map[n] || ("Kurye #" + (id || "-"));
     }
 
     window.onAccountBlocked = function (message) {
@@ -387,7 +372,7 @@
           var card = document.createElement("div");
           card.className = "admin-user-card" + (u.blocked ? " blocked" : "");
           var status = u.blocked ? "Engelli" : "Aktif";
-          var name = u.courierName || courierNameById(u.courierId);
+          var name = courierNameById(u.courierId) || u.courierName || ("Kurye #" + (u.courierId || "-"));
           var phone = u.phone || "-";
           var hasApp = !!(u.deviceId && String(u.deviceId).length > 0);
           var hasWeb = !!(u.deviceIdWeb && String(u.deviceIdWeb).length > 0);
@@ -410,22 +395,22 @@
           // Alan yoksa veya true ise tablo izni açık
           var tableAllowed = u.courierTableAllowed !== false;
           card.innerHTML =
-            "<div class=\"admin-user-name\">" + name + "</div>" +
-            "<div class=\"admin-user-phone\">" + phone + "</div>" +
-            "<div class=\"admin-user-meta\">Kurye #" + (u.courierId || "-") + " · " + status +
+            "<div class=\"admin-user-name\">" + safe(name) + "</div>" +
+            "<div class=\"admin-user-phone\">" + safe(phone) + "</div>" +
+            "<div class=\"admin-user-meta\">Kurye #" + safe(u.courierId || "-") + " · " + status +
               " · Tablo: " + (tableAllowed ? "Açık" : "Kapalı") + "</div>" +
             "<div class=\"admin-user-device\">" + deviceText + "</div>" +
             "<div class=\"admin-user-meta\">Son giriş: " + lastLoginText + "</div>" +
             "<div class=\"admin-user-actions\">" +
             (u.blocked
-              ? "<button type=\"button\" class=\"admin-btn-unblock\" data-uid=\"" + u.uid + "\" data-block=\"0\">Engelini Kaldır</button>"
-              : "<button type=\"button\" class=\"admin-btn-block\" data-uid=\"" + u.uid + "\" data-block=\"1\">Engelle</button>") +
+              ? "<button type=\"button\" class=\"admin-btn-unblock\" data-uid=\"" + safe(u.uid) + "\" data-block=\"0\">Engelini Kaldır</button>"
+              : "<button type=\"button\" class=\"admin-btn-block\" data-uid=\"" + safe(u.uid) + "\" data-block=\"1\">Engelle</button>") +
             (hasDevice
-              ? "<button type=\"button\" class=\"admin-btn-reset-device\" data-reset-uid=\"" + u.uid + "\">Cihazı Sıfırla</button>"
+              ? "<button type=\"button\" class=\"admin-btn-reset-device\" data-reset-uid=\"" + safe(u.uid) + "\">Cihazı Sıfırla</button>"
               : "") +
             (tableAllowed
-              ? "<button type=\"button\" class=\"admin-btn-table-off\" data-table-uid=\"" + u.uid + "\" data-table=\"0\">Tabloyu Kapat</button>"
-              : "<button type=\"button\" class=\"admin-btn-table-on\" data-table-uid=\"" + u.uid + "\" data-table=\"1\">Tabloyu Aç</button>") +
+              ? "<button type=\"button\" class=\"admin-btn-table-off\" data-table-uid=\"" + safe(u.uid) + "\" data-table=\"0\">Tabloyu Kapat</button>"
+              : "<button type=\"button\" class=\"admin-btn-table-on\" data-table-uid=\"" + safe(u.uid) + "\" data-table=\"1\">Tabloyu Aç</button>") +
             "</div>";
           listEl.appendChild(card);
         });
@@ -466,7 +451,7 @@
           });
         });
       } catch (e) {
-        listEl.innerHTML = "<p style=\"padding:12px;color:#c00;\">Liste yüklenemedi: " + (statsOrError || e.message) + "</p>";
+        listEl.innerHTML = "<p style=\"padding:12px;color:#c00;\">Liste yüklenemedi: " + safe(statsOrError || e.message) + "</p>";
       }
     };
 
@@ -1881,7 +1866,9 @@
     if (assign) {
       var assignId = assign.getAttribute("data-assign");
 
-      if (window.Android && typeof Android.showCourierDialog === "function") {
+      if (window.Android && typeof Android.assignCourier === "function") {
+        openAssignSheet(String(assignId));
+      } else if (window.Android && typeof Android.showCourierDialog === "function") {
         Android.showCourierDialog(String(assignId));
       } else if (window.Android && typeof Android.showMessage === "function") {
         Android.showMessage("Kurye değiştirme özelliği şu an kullanılamıyor");
@@ -2253,7 +2240,7 @@
       row.className = "sales-pay-row";
       var name = p.paymentType || "Ödeme";
       var amt = p.currencyAmount != null ? p.currencyAmount : p.defaultAmount;
-      row.innerHTML = "<span>" + name + "</span><span>" + formatMoney(amt) + "</span>";
+      row.innerHTML = "<span>" + safe(name) + "</span><span>" + formatMoney(amt) + "</span>";
       payBox.appendChild(row);
     }
   }
@@ -2615,6 +2602,133 @@
         return html.replace("<article", '<article data-kv-sample="1"');
       } catch (e) { return ""; }
     }
+  };
+
+  // =====================================================
+  // KURYELER (Adisyo cevaplarından öğrenilir, Firebase'de tutulur)
+  // =====================================================
+  var couriers = [], courierPreview = 0, courierTableAllowed = true;
+
+  function courierNameById(id) {
+    for (var i = 0; i < couriers.length; i++) if (couriers[i].id === Number(id)) return couriers[i].name;
+    return "";
+  }
+
+  // Java / pwa-bridge çağırır: liste her değiştiğinde
+  window.onCourierList = function (json, preview, allowed) {
+    try { couriers = JSON.parse(json) || []; } catch (e) { return; }
+    courierPreview = Number(preview) || 0;
+    courierTableAllowed = allowed !== false;
+    var trigger = byId("pwaCourierTrigger");
+    if (trigger) trigger.classList.toggle("is-disabled", !courierTableAllowed);
+    var open = byId("courierSheet");
+    if (open && !courierTableAllowed && open.getAttribute("data-kind") === "table") closeCourierSheet();
+    renderAdminCouriers();
+  };
+
+  function closeCourierSheet() {
+    var el = byId("courierSheet");
+    if (el) el.remove();
+  }
+
+  function initials(name) {
+    return String(name).trim().split(/\s+/).slice(0, 2).map(function (w) { return w.charAt(0); }).join("").toLocaleUpperCase("tr-TR");
+  }
+
+  function courierRow(c, selected) {
+    return '<button type="button" class="courier-row' + (selected ? " is-selected" : "") + '" data-courier="' + c.id + '">' +
+      '<span class="courier-avatar">' + safe(initials(c.name)) + '</span>' +
+      '<span class="courier-copy"><b>' + safe(c.name) + '</b><small>#' + c.id + '</small></span>' +
+      (selected ? '<span class="courier-check" aria-hidden="true">✓</span>' : "") + '</button>';
+  }
+
+  function openCourierSheet(kind, title, note, rows, onPick) {
+    closeCourierSheet();
+    var el = document.createElement("div");
+    el.id = "courierSheet";
+    el.className = "courier-backdrop";
+    el.setAttribute("data-kind", kind);
+    el.innerHTML = '<section class="courier-sheet" role="dialog" aria-modal="true" aria-label="' + safe(title) + '">' +
+      '<div class="courier-head"><div><h2>' + safe(title) + '</h2><p>' + safe(note) + '</p></div>' +
+      '<button type="button" class="courier-close" aria-label="Kapat">✕</button></div>' +
+      '<div class="courier-list">' + (rows || '<p class="courier-empty">Kurye listesi yükleniyor. Adisyo\'dan ilk siparişler gelince dolar.</p>') + '</div></section>';
+    el.addEventListener("click", function (e) {
+      var row = e.target.closest("[data-courier]");
+      if (!row && e.target !== el && !e.target.closest(".courier-close")) return;
+      closeCourierSheet();
+      if (row) onPick(row.getAttribute("data-courier"));
+    });
+    document.body.appendChild(el);
+  }
+
+  function visibleCouriers() { return couriers.filter(function (c) { return !c.hidden; }); }
+
+  // Kurye tablosu: APK'da ses açma tuşuna çift basış, webde üst bardaki düğme
+  window.kvCourierTable = function () {
+    if (!isLoggedIn) return;
+    if (byId("courierSheet")) { closeCourierSheet(); return; }
+    if (!courierTableAllowed) {
+      if (window.Android && Android.showMessage) Android.showMessage("Kurye tablosu bu hesap için kapalı.");
+      return;
+    }
+    openCourierSheet("table", "Kurye tablosu", "Kimin siparişlerini görmek istiyorsun?",
+      visibleCouriers().map(function (c) { return courierRow(c, c.id === courierPreview); }).join(""),
+      function (id) { Android.selectCourier(id); });
+  };
+
+  function openAssignSheet(orderId) {
+    var order = surecteOrders.filter(function (o) { return String(o.id) === orderId; })[0];
+    openCourierSheet("assign", "Kurye ata", "Sipariş #" + (order && order.orderNo || orderId),
+      '<button type="button" class="courier-row courier-release" data-courier="0"><span class="courier-avatar">↺</span>' +
+      '<span class="courier-copy"><b>Kuryeden al</b><small>Sipariş bekleyenlere döner</small></span></button>' +
+      visibleCouriers().map(function (c) { return courierRow(c, false); }).join(""),
+      function (id) { Android.assignCourier(orderId, id); });
+  }
+
+  // Ayarlar > yönetici: ayrılan kuryeyi listelerden gizleme
+  function renderAdminCouriers() {
+    var box = byId("adminCouriers");
+    if (!box) return;
+    box.innerHTML = couriers.map(function (c) {
+      return '<div class="courier-admin' + (c.hidden ? " is-hidden" : "") + '"><span class="courier-copy"><b>' + safe(c.name) + '</b><small>#' + c.id +
+        (c.hidden ? " · gizli" : "") + '</small></span><button type="button" data-hide-courier="' + c.id + '" data-value="' + (c.hidden ? 0 : 1) + '">' +
+        (c.hidden ? "Göster" : "Gizle") + '</button></div>';
+    }).join("");
+  }
+  document.addEventListener("click", function (e) {
+    var hide = e.target.closest && e.target.closest("[data-hide-courier]");
+    if (hide && window.Android && Android.setCourierHidden) {
+      Android.setCourierHidden(hide.getAttribute("data-hide-courier"), hide.getAttribute("data-value"));
+    }
+  });
+
+  // Geri tuşu: açık olan en üstteki şeyi kapatır. Kapatacak bir şey yoksa false döner.
+  window.kvHandleBack = function () {
+    function shown(id) { var el = byId(id); return el && !el.hidden ? el : null; }
+    var modal = shown("appModal"), cancel;
+    if (modal) {
+      cancel = modal.classList.contains("single-action") ? byId("appModalConfirm") : byId("appModalCancel");
+      if (cancel) cancel.click();
+      return true;
+    }
+    modal = shown("logoutConfirmModal");
+    if (modal) {
+      cancel = modal.querySelector("[data-logout-cancel]");
+      if (cancel) cancel.click();
+      return true;
+    }
+    if (window.KV && KV.Editor && KV.Editor.isOpen && KV.Editor.isOpen()) return KV.Editor.handleBack();
+    var themes = document.querySelector(".kv-th-ov");
+    if (themes && !themes.hidden && getComputedStyle(themes).display !== "none") { themes.hidden = true; return true; }
+    if (byId("courierSheet")) { closeCourierSheet(); return true; }
+    if (shown("salesSheet")) { closeSalesPaymentsSheet(); return true; }
+    if (document.body.classList.contains("settings-open") || document.body.classList.contains("sales-open")) {
+      var home = document.querySelector('[data-bottom="orders"]');
+      if (home) home.click();
+      return true;
+    }
+    if (isLoggedIn && currentPage > 0) { goToPage(0); return true; }
+    return false;
   };
 
   // ---- Ayarlar: Boyut ve Okunabilirlik (kaydet butonlu) ----
