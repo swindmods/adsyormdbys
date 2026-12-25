@@ -1,6 +1,6 @@
 {
-  "version": "9.9.29",
-  "versionCode": 39,
+  "version": "9.9.30",
+  "versionCode": 40,
   "forceUpdate": true,
   "apk": {
     "version": "1.1",
@@ -118,7 +118,7 @@
     {
       "name": "editor/AddressFinder.js",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/AddressFinder.js",
-      "sha256": "a30c48c10c4867cc1c409078c7465ef85dcb10f71bd7d04d098d51a94b7e05d2"
+      "sha256": "d32b7cfbd7ec1ac5cb483ddbcaf8ce877c9437212a5718c955ac244c03431e5d"
     }
   ]
 }
