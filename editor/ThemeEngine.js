@@ -1,8 +1,8 @@
 /*
- * ThemeEngine — tek dokunuşla uygulanan 10 hazır tema.
+ * ThemeEngine — tek dokunuşla uygulanan temalar: 10 renk teması + DesignThemes.js içindeki tasarım temaları.
  * style.css'in renk rolleri (ThemeData.js, build/gen_theme.py ile üretilir) seçilen temanın
  * renkleriyle yeniden yazılır ve <style id="kv-theme"> içinde uygulanır. HTML/ID/olay
- * dinleyicilerine dokunulmaz; sadece renkler değişir. Seçim kalıcıdır.
+ * dinleyicilerine dokunulmaz. Harita renkleri de buradan alınır (KV.Theme.mapPalette). Seçim kalıcıdır.
  */
 (function () {
   "use strict";
@@ -29,6 +29,7 @@
     { id: "orman", name: "Orman", dark: true,
       t: { A: "#4cc38a", AN: "#6fd7a3", BG: "#0e1a15", S: "#16261f", S2: "#1e3329", L: "#2a4437", I: "#e4f3ea", M: "#97b5a5", G: "#7be0b0", GB: "#1c3a2c" } }
   ];
+  THEMES = THEMES.concat(KV.Designs || []);
   THEMES.forEach(function (th) {
     if (th.t && !th.pv) th.pv = { bg: th.t.BG, s: th.t.S || "#ffffff", a: th.t.A, n: th.t.AN };
   });
@@ -91,9 +92,53 @@
       (groups[ctx] = groups[ctx] || []).push(r[1] + "{" + parts.join(";") + "}");
     });
     for (k in groups) out.push(k ? k + "{" + groups[k].join("\n") + "}" : groups[k].join("\n"));
-    if (th.dark) out.push("html,body{color-scheme:dark}");
+    if (th.dark) out.push("html,body{color-scheme:dark}.login-logo-img{background:#fff;border-radius:14px;padding:10px 16px}");
     out.push(okCss);
+    if (th.css) {
+      out.unshift("@import url(\"editor/font-" + th.font + ".css\");"); // @import en başta olmalı
+      out.push(th.css);
+    }
     return out.join("\n");
+  }
+
+  // ---------------- Harita paleti ----------------
+  // Tasarım temalarının haritası elle seçilmiştir (m); renk temalarınınki temanın renklerinden türetilir.
+  // Kullanıcı haritayı temanın tersine (açık/koyu) sabitlediyse yalnızca vurgu rengi korunur.
+  function deriveMap(t, dark) {
+    var A = t.A;
+    if (dark) return {
+      land: mix(t.S, t.BG, 0.6), building: t.S2, park: mix("#2f8f5b", t.S, 0.28), water: mix("#1c6fb5", t.BG, 0.32),
+      minor: mix(t.M, t.S, 0.32), road: mix(t.M, t.S, 0.42), major: mix(t.M, t.S, 0.62), edge: t.BG, text: t.I, halo: t.BG,
+      route: A, casing: mix(A, "#000000", 0.4), next: mix(A, t.M, 0.45), nextCasing: mix(A, "#000000", 0.25),
+      arrow: "#ffffff", disk: mix(A, "#000000", 0.8), pin: mix(t.M, "#000000", 0.6), pinNext: mix(A, "#000000", 0.8)
+    };
+    return {
+      land: mix(t.BG, "#f2f3f3", 0.55), building: mix(A, "#e6e8ea", 0.08), park: mix(A, "#cbe8c6", 0.07), water: mix(A, "#a4d8ea", 0.12),
+      minor: "#ffffff", road: "#ffffff", major: mix(A, "#ffffff", 0.24), edge: mix(A, "#c2c9d1", 0.18), text: mix(A, "#2b343d", 0.25), halo: "#ffffff",
+      route: A, casing: mix(A, "#000000", 0.55), next: mix(A, "#ffffff", 0.5), nextCasing: mix(A, "#000000", 0.75),
+      arrow: "#ffffff", disk: A, pin: mix(A, "#1d2430", 0.2), pinNext: A
+    };
+  }
+  function mapPalette(mode) {
+    var th = find(current), dark = mode === "dark", p, k, ui;
+    if (!th.t && !dark) return null;                       // Varsayılan tema: haritanın özgün renkleri
+    if (!th.t) return null;
+    if (dark === !!th.dark) {
+      p = {};
+      var src = th.m || deriveMap(th.t, dark);
+      for (k in src) p[k] = src[k];
+      ui = { bg: th.t.S || "#ffffff", ink: th.t.I || "#1f2430", sub: th.t.M || "#5f6875", line: th.t.L || "rgba(0,0,0,.1)" };
+    } else if (dark) {
+      p = deriveMap({ A: mix(th.t.A, "#ffffff", 0.62), BG: "#141a26", S: "#1e2635", S2: "#293346", I: "#eef1f8", M: "#9aa4b8" }, true);
+    } else {
+      p = deriveMap({ A: mix(th.t.A, "#000000", 0.72), BG: "#f1f3f5" }, false);
+    }
+    p.ui = ui || null;                                     // null: panel haritanın kendi açık/koyu renklerini kullanır
+    p.accent = ui ? th.t.A : p.route;
+    p.on = ui ? th.t.AT || "#ffffff" : "#ffffff";
+    p.pinNextText = th.m && ui && th.dark ? p.on : "#ffffff";
+    p.key = th.id + (dark ? "D" : "L");
+    return p;
   }
 
   function styleEl(doc) {
@@ -116,7 +161,7 @@
 
   function applyNative(id) {
     var th = find(id);
-    var color = th.t ? th.t.S || "#ffffff" : "#ffffff";
+    var color = th.bar || (th.t ? th.t.S || "#ffffff" : "#ffffff");
     try {
       var meta = document.querySelector('meta[name="theme-color"]');
       if (!meta) { meta = document.createElement("meta"); meta.name = "theme-color"; document.head.appendChild(meta); }
@@ -154,6 +199,7 @@
   }
 
   function apply(id, save) {
+    id = find(id).id;                                        // kaldırılmış bir tema kayıtlıysa Varsayılan'a döner
     if (!find(id)) id = "default";
     current = id;
     paint(document, id);
@@ -182,7 +228,7 @@
     if (picker) { picker.hidden = false; refreshPicker(); return; }
     picker = document.createElement("div");
     picker.className = "kv-th-ov";
-    var cards = THEMES.map(function (th) {
+    function colorCard(th) {
       var p = th.pv;
       return '<button type="button" class="kv-th-card" data-id="' + th.id + '">' +
         '<span class="kv-th-pv" style="background:' + p.bg + '">' +
@@ -191,9 +237,34 @@
         '<span class="kv-th-btn" style="background:' + p.a + '"></span>' +
         '<span class="kv-th-nav" style="background:' + p.s + '"><i style="background:' + p.n + '"></i><i></i><i></i></span>' +
         '</span><span class="kv-th-name">' + th.name + (th.dark ? " ☾" : "") + '</span><span class="kv-th-ck">✓</span></button>';
-    }).join("");
+    }
+    // Tasarım kartı: üstte arayüz, altta temanın harita görünümü
+    function designCard(th) {
+      var t = th.t, m = th.m;
+      return '<button type="button" class="kv-th-card" data-id="' + th.id + '">' +
+        '<span class="kv-th-pv kv-th-design" style="background:' + t.BG + '">' +
+        '<span class="kv-th-bar" style="background:' + th.bar + '"></span>' +
+        '<span class="kv-th-box" style="background:' + t.S + ";border-radius:" + th.pr + ";border-color:" + t.L + '">' +
+        '<i style="background:' + t.I + '"></i><i style="background:' + t.M + '"></i>' +
+        '<b style="background:' + t.A + ";border-radius:" + th.pb + '"></b></span>' +
+        '<svg viewBox="0 0 160 62" preserveAspectRatio="xMidYMid slice" style="background:' + m.land + '" aria-hidden="true">' +
+        '<path d="M-5 50C30 38 40 70 80 66L-5 70Z" fill="' + m.water + '"/><path d="M104 4h38v20h-38z" fill="' + m.park + '"/>' +
+        '<g fill="' + m.building + '"><path d="M12 6h22v14H12zM42 6h14v14H42zM104 38h20v16h-20zM132 38h18v16h-18z"/></g>' +
+        '<g fill="none" stroke="' + m.edge + '" stroke-width="8"><path d="M-5 29H165M68-5V67M95-5V67"/></g>' +
+        '<g fill="none" stroke="' + m.road + '" stroke-width="6"><path d="M-5 29H165M68-5V67M95-5V67"/></g>' +
+        '<path d="M24 29H95V8" fill="none" stroke="' + m.casing + '" stroke-width="6.5" stroke-linejoin="round"/>' +
+        '<path d="M24 29H95V8" fill="none" stroke="' + m.route + '" stroke-width="4" stroke-linejoin="round"/>' +
+        '<circle cx="24" cy="29" r="9" fill="' + m.disk + '"/><path d="M30 29l-10-5 3 5-3 5z" fill="' + m.arrow + '"/>' +
+        '<circle cx="95" cy="9" r="6" fill="' + m.pinNext + '" stroke="#fff" stroke-width="1.5"/></svg>' +
+        '</span><span class="kv-th-name">' + th.name + (th.dark ? " ☾" : "") + '</span><span class="kv-th-ck">✓</span></button>';
+    }
+    var designs = THEMES.filter(function (th) { return th.css; }), colors = THEMES.filter(function (th) { return !th.css; });
     picker.innerHTML = '<div class="kv-th-sheet" role="dialog" aria-label="Temalar"><div class="kv-th-h"><b>Temalar</b>' +
-      '<button type="button" class="kv-th-x" aria-label="Kapat">✕</button></div><div class="kv-th-grid">' + cards + "</div>" +
+      '<button type="button" class="kv-th-x" aria-label="Kapat">✕</button></div>' +
+      (designs.length ? '<p class="kv-th-sub"><b>Tasarım temaları</b> Yazı, şekil, düzen ve harita birlikte değişir</p>' +
+      '<div class="kv-th-grid">' + designs.map(designCard).join("") + "</div>" : "") +
+      '<p class="kv-th-sub"><b>Renk temaları</b> Yalnızca renkler değişir, harita da uyum sağlar</p>' +
+      '<div class="kv-th-grid">' + colors.map(colorCard).join("") + "</div>" +
       '<p class="kv-th-note">Bir temaya dokunun, anında uygulanır ve kaydedilir.</p></div>';
     document.body.appendChild(picker);
     picker.addEventListener("click", function (e) {
@@ -339,7 +410,8 @@
   };
 
   KV.Theme = {
-    list: function () { return THEMES.map(function (t) { return { id: t.id, name: t.name, dark: t.dark }; }); },
+    list: function () { return THEMES.map(function (t) { return { id: t.id, name: t.name, dark: t.dark, design: !!t.css }; }); },
+    mapPalette: mapPalette,
     apply: function (id) { apply(id, true); },
     current: function () { return current; },
     css: function () { return cssFor(current); },
