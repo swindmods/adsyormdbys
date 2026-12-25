@@ -1413,6 +1413,7 @@ schemeLayer = createSchemeLayer(mapTheme);
   }
 
   window.KVMap = {
+    here: function () { return K ? { ll: [K.lng, K.lat], speed: vel || 0, at: K.t } : null; },   // teslim noktasını öğrenmek için (AddressFinder.js)
     pick: pick,
     cancelPick: endPick,
     pushLocation: pushFix,

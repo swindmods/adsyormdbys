@@ -1,6 +1,6 @@
 {
-  "version": "9.9.30",
-  "versionCode": 40,
+  "version": "9.9.31",
+  "versionCode": 41,
   "forceUpdate": true,
   "apk": {
     "version": "1.1",
@@ -18,7 +18,7 @@
     {
       "name": "app.js",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/app.js",
-      "sha256": "80b46abec55639bc5450a8270ee0787681ea8a349411b9883a8bc9482809e51d"
+      "sha256": "be4e193ab614ea0cfcaf470f4e5f3240ef6be21b9ae64eaeadd46b2fb11413cc"
     },
     {
       "name": "style.css",
@@ -28,7 +28,7 @@
     {
       "name": "map.js",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/map.js",
-      "sha256": "5d6969b273d6eaf1c446bba1c903c5e1d5503e43f53675cc5442c3d8c8e5f82d"
+      "sha256": "89bb03a263f3fc7d8005a55131bdd75808dbee325ec9dc4f24c2b9340fa090e3"
     },
     {
       "name": "map.css",
@@ -118,7 +118,7 @@
     {
       "name": "editor/AddressFinder.js",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/AddressFinder.js",
-      "sha256": "d32b7cfbd7ec1ac5cb483ddbcaf8ce877c9437212a5718c955ac244c03431e5d"
+      "sha256": "3cd44e5f1fc3cbf8a87d9ccc7940583df5621e0b434b2c019d220fd80dda36ba"
     }
   ]
 }

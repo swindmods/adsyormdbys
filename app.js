@@ -1095,6 +1095,32 @@
     return map[String(id)] || ["app-default", "paket_siparisi.png"];
   }
 
+  // Haritada ve üzerinde sipariş varken Süreçte sayfasında ekran kendiliğinden kapanmasın
+  var wake = { lock: null, on: false, busy: false };
+  function wakeWanted() {
+    var login = byId("loginScreen"), cl = document.body.classList;
+    return !document.hidden && !(login && !login.hidden) && !cl.contains("settings-open") && !cl.contains("sales-open") && (currentPage === 2 || currentPage === 1 && surecteOrders.length > 0);
+  }
+  function wakeCheck() {
+    var want = wakeWanted();
+    if (window.Android && !window.PWA_MODE && typeof Android.keepScreenOn === "function") {      // yeni APK: doğrudan Android'e söyle
+      if (want !== wake.on) { wake.on = want; Android.keepScreenOn(want); }
+      return;
+    }
+    if (!navigator.wakeLock) return;
+    if (!want) { if (wake.lock) { wake.lock.release().catch(function () {}); wake.lock = null; } return; }
+    if (wake.lock || wake.busy) return;
+    wake.busy = true;
+    navigator.wakeLock.request("screen").then(function (l) {
+      wake.busy = false; wake.lock = l;
+      l.addEventListener("release", function () { if (wake.lock === l) wake.lock = null; });
+      if (!wakeWanted()) wakeCheck();
+    }, function () { wake.busy = false; });
+  }
+  document.addEventListener("kv-page-change", wakeCheck);
+  document.addEventListener("visibilitychange", wakeCheck);
+  setInterval(wakeCheck, 5000);
+
   // Koordinatsız sipariş: konum durumu ve düzeltme düğmesi (editor/AddressFinder.js)
   var rawWaiting = null, rawActive = null;
   function locationRow(order) { return window.KVAddress ? KVAddress.row(order) : ""; }
@@ -1972,6 +1998,7 @@
         if (label) label.textContent = "Teslim ediliyor...";
 
         if (window.Android && typeof Android.deliverOrder === "function") {
+          try { if (window.KVAddress) KVAddress.delivered(surecteOrders.filter(function (x) { return String(x.id) === String(id); })[0]); } catch (e) {}
           Android.deliverOrder(String(id));
         } else {
           track.classList.remove("is-loading");
