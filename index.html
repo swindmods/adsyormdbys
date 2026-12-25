@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#ffffff">
+  <title>Kurye</title>
+
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="editor/visual-editor.css">
+  <link rel="stylesheet" href="map.css">
+
+  <!-- Tema: bloklayan (defer/async DEĞİL) çalışır; ilk boyamadan önce seçili tema uygulanır -->
+  <script src="editor/ThemeData.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+  <script src="editor/DesignThemes.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+  <script src="editor/ThemeEngine.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+  <!-- İkonlar uygulamanın içinde: internetsiz de çalışır, dışarıdan kod yüklenmez -->
+  <script defer src="editor/lucide.min.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+  <script defer src="app.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+  <script defer src="map.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+  <script defer src="editor/ComponentRegistry.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+  <script defer src="editor/DomMapper.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+  <script defer src="editor/DesignModel.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+  <script defer src="editor/LayoutRenderer.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+  <script defer src="editor/UndoRedoManager.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+  <script defer src="editor/DesignStorage.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+  <script defer src="editor/DesignRuntime.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+  <script defer src="editor/ComponentTree.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+  <script defer src="editor/PropertyEditor.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+  <script defer src="editor/DragDropManager.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+  <script defer src="editor/VisualEditor.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
+</head>
+<body>
+  <!-- ==================== ADİSYO LOGIN EKRANI ==================== -->
+  <div id="loginScreen" class="login-screen">
+    <div class="login-content">
+      <div class="login-logo">
+        <img src="images/adisyo_remod_by_swind.png" alt="Adisyo" class="login-logo-img">
+      </div>
+
+      <h1 class="login-title">Adisyo'ya Hoş Geldiniz</h1>
+      <p class="login-subtitle">Lütfen üyelik bilgileriniz ile giriş yapınız.</p>
+
+      <form id="loginForm" class="login-form" autocomplete="on">
+        <div class="login-field">
+          <label class="login-label" for="loginPhone">Telefon veya E-Posta</label>
+          <input
+            type="text"
+            id="loginPhone"
+            name="phone"
+            class="login-input"
+            placeholder="Telefon veya E-Posta"
+            inputmode="tel"
+            autocomplete="username"
+            required
+          >
+        </div>
+
+        <div class="login-field">
+          <label class="login-label" for="loginPassword">Şifre</label>
+          <div class="login-password-wrap">
+            <input
+              type="password"
+              id="loginPassword"
+              name="password"
+              class="login-input"
+              placeholder="Şifre"
+              autocomplete="current-password"
+              required
+            >
+            <button type="button" class="login-eye" id="togglePassword" aria-label="Şifreyi göster">
+              <svg class="eye-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+              <svg class="eye-off-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:none">
+                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+                <line x1="1" y1="1" x2="23" y2="23"></line>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="login-options">
+          <label class="login-remember">
+            <input type="checkbox" id="loginRemember" checked>
+            <span class="login-checkbox">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12"></polyline>
+              </svg>
+            </span>
+            <span>Beni Hatırla</span>
+          </label>
+          <button type="button" class="login-forgot" id="loginForgot">Şifremi Unuttum</button>
+        </div>
+
+        <button type="submit" class="login-submit" id="loginSubmit">
+          <span class="login-submit-text">Giriş Yap</span>
+          <span class="login-submit-loading" hidden>
+            <svg class="spinner" width="22" height="22" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="10" stroke="white" stroke-width="3" stroke-opacity="0.25"/>
+              <path d="M12 2a10 10 0 0 1 10 10" stroke="white" stroke-width="3" stroke-linecap="round"/>
+            </svg>
+          </span>
+        </button>
+
+        <p class="login-error" id="loginError" hidden></p>
+      </form>
+
+      <p class="login-legal">
+        Devam ederek <a href="#" id="loginPrivacy">Aydınlatma Metni</a>'ni okuduğumu ve <a href="#" id="loginTerms">Açık Rıza Şartı</a>'nı kabul ettiğimi onaylıyorum.
+      </p>
+
+      <div class="login-footer">
+        <img src="images/adisyo_remod_by_swind.png" alt="" class="login-footer-img">
+        <span>Adisyo Bilişim A.Ş</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ÜST BAR -->
+  <header class="app-topbar" data-ds-id="app-topbar" hidden>
+    <button class="topbar-action" type="button" aria-label="Destek" data-support data-ds-id="btn-support"><i data-lucide="headset"></i></button>
+    <div class="topbar-title" data-ds-id="topbar-title">     Siparişler</div>
+    <div class="topbar-tools">
+      <button class="topbar-action" type="button" aria-label="Yenile" data-refresh data-ds-id="btn-refresh"><i data-lucide="refresh-cw"></i></button>
+      <button class="topbar-action" type="button" aria-label="Bildirimler" data-notifications data-ds-id="btn-notifications"><i data-lucide="bell"></i></button>
+    </div>
+    <span id="courierName" hidden>Kurye</span><span id="courierId" hidden>#—</span>
+  </header>
+
+  <!-- SAYFA GÖSTERGESİ: Referanstaki üç nokta -->
+  <nav class="page-dots" id="pageDots" aria-label="Sipariş sayfaları" data-ds-id="page-dots" hidden>
+    <button class="page-dot active" type="button" data-page="0" aria-label="Bekleyen siparişler"></button>
+    <button class="page-dot" type="button" data-page="1" aria-label="Süreçteki siparişler"></button>
+    <button class="page-dot" type="button" data-page="2" aria-label="Harita"></button>
+    <button class="page-dot" type="button" data-page="3" aria-label="Tamamlanan siparişler"></button>
+  </nav>
+
+  <!-- SAYFA KONTEYNERİ -->
+  <div class="pager" id="pager" data-ds-id="pager" hidden>
+    <div class="pager-track" id="pagerTrack">
+
+      <!-- 1. BEKLEYEN -->
+      <section class="page" data-page="0">
+        <main class="screen">
+          <div class="section-heading" data-ds-id="heading-bekleyen">
+            <div class="section-heading-icon"><i data-lucide="workflow"></i></div>
+            <div class="section-heading-title">Bekleyen Siparişler</div>
+            <span class="section-count" id="bekleyenCount">0</span>
+          </div>
+          <section class="legacy-summary" aria-hidden="true">
+            <span id="bekleyenSummaryTime">--</span>
+          </section>
+          <section id="bekleyenOrders" class="orders" aria-live="polite" data-ds-id="orders-bekleyen"></section>
+        </main>
+      </section>
+
+      <!-- 2. SÜREÇTE -->
+      <section class="page" data-page="1">
+        <main class="screen">
+          <div class="section-heading" data-ds-id="heading-surecte">
+            <div class="section-heading-icon"><i data-lucide="bike"></i></div>
+            <div class="section-heading-title">Aktif Teslimatlar</div>
+            <span class="section-count" id="surecteCount">0</span>
+          </div>
+          <section class="legacy-summary" aria-hidden="true">
+            <span id="surecteSummaryTime">--</span>
+          </section>
+          <section id="surecteOrders" class="orders" aria-live="polite" data-ds-id="orders-surecte"></section>
+
+          <footer class="footer-note" data-ds-id="footer-note">
+            <span class="footer-dot"></span>
+            Teslimatlar Adisyo üzerinden otomatik güncellenir
+          </footer>
+        </main>
+      </section>
+
+      <!-- 3. HARİTA (Süreçte ile Tamamlanan arasında) -->
+      <section class="page kv-map-page" data-page="map" id="kvMapPage">
+        <div class="kv-map-root" id="kvMapRoot"></div>
+      </section>
+
+      <!-- 4. TAMAMLANAN -->
+      <section class="page" data-page="2">
+        <main class="screen">
+          <div class="section-heading" data-ds-id="heading-tamamlanan">
+            <div class="section-heading-icon"><i data-lucide="check-circle-2"></i></div>
+            <div class="section-heading-title">Tamamlanan Siparişler</div>
+            <span class="section-count" id="tamamlananCount">0</span>
+            <button class="section-refresh" type="button" data-refresh aria-label="Siparişleri yenile"><i data-lucide="refresh-cw"></i></button>
+          </div>
+          <section class="legacy-summary" aria-hidden="true">
+            <span id="tamamlananSummaryTime">--</span>
+          </section>
+          <section id="tamamlananOrders" class="orders" aria-live="polite" data-ds-id="orders-tamamlanan"></section>
+        </main>
+      </section>
+
+    </div>
+  </div>
+
+  <!-- SABİT ALT NAVİGASYON -->
+  <nav class="bottom-nav" id="bottomNav" aria-label="Ana menü" data-ds-id="bottom-nav" hidden>
+    <button class="bottom-nav-item active" type="button" data-bottom="orders">
+      <i data-lucide="utensils"></i><span>Siparişler</span>
+    </button>
+    <button class="bottom-nav-item" type="button" data-bottom="sales">
+      <i data-lucide="banknote"></i><span>Satışlar</span>
+    </button>
+    <button class="bottom-nav-item" type="button" data-bottom="settings">
+      <i data-lucide="user-round"></i><span>Ayarlar</span>
+    </button>
+  </nav>
+
+  <!-- ==================== SATIŞLAR EKRANI ==================== -->
+  <div id="salesView" class="sales-view" hidden>
+    <header class="sales-header">
+      <button type="button" class="sales-header-btn" data-support aria-label="Destek">
+        <i data-lucide="headset"></i>
+      </button>
+      <h1 class="sales-title">Satışlar</h1>
+      <div class="sales-header-actions">
+        <button type="button" class="sales-header-btn" id="salesRefresh" aria-label="Yenile">
+          <i data-lucide="refresh-cw"></i>
+        </button>
+        <button type="button" class="sales-header-btn" data-notifications aria-label="Bildirimler">
+          <i data-lucide="bell"></i>
+        </button>
+      </div>
+    </header>
+
+    <div class="sales-body">
+      <div class="sales-profile">
+        <div class="sales-profile-avatar"><i data-lucide="user"></i></div>
+        <div class="sales-profile-text">
+          <div class="sales-profile-name" id="salesRestaurantName">Crakers Pizza Erzincan</div>
+          <div class="sales-profile-sub">KİŞİSEL SATIŞ PANELİ</div>
+        </div>
+        <span class="sales-profile-badge">KURYE</span>
+      </div>
+
+      <div class="sales-date-bar">
+        <button type="button" class="sales-date-btn" id="salesStartBtn">—</button>
+        <span class="sales-date-sep">↔</span>
+        <button type="button" class="sales-date-btn" id="salesEndBtn">—</button>
+        <button type="button" class="sales-date-refresh" id="salesDateRefresh" aria-label="Yenile">
+          <i data-lucide="refresh-cw"></i>
+        </button>
+      </div>
+      <!-- native date inputs (gizli, butonlar tetikler) -->
+      <input type="date" id="salesStartInput" class="sales-date-native" hidden>
+      <input type="date" id="salesEndInput" class="sales-date-native" hidden>
+
+      <div class="sales-grid">
+        <div class="sales-card">
+          <div class="sales-card-icon"><i data-lucide="wallet"></i></div>
+          <div class="sales-card-label">Net Kazanç</div>
+          <div class="sales-card-value green" id="salesNet">₺0,00</div>
+        </div>
+        <div class="sales-card">
+          <div class="sales-card-icon"><i data-lucide="shopping-bag"></i></div>
+          <div class="sales-card-label">Sipariş Adedi</div>
+          <div class="sales-card-value green" id="salesCount">0</div>
+        </div>
+        <div class="sales-card">
+          <div class="sales-card-icon"><i data-lucide="percent"></i></div>
+          <div class="sales-card-label">Toplam İndirim</div>
+          <div class="sales-card-value green" id="salesDiscount">₺0,00</div>
+        </div>
+        <div class="sales-card">
+          <div class="sales-card-icon"><i data-lucide="monitor-x"></i></div>
+          <div class="sales-card-label">İptal Sipariş</div>
+          <div class="sales-card-value red" id="salesCancelled">₺0,00</div>
+        </div>
+      </div>
+
+      <div class="sales-income" id="salesIncomeBox">
+        <button type="button" class="sales-income-toggle" id="salesIncomeToggle">
+          <span>Gelirler</span>
+          <i data-lucide="chevron-down" id="salesIncomeChevron"></i>
+        </button>
+        <div class="sales-income-body" id="salesIncomeBody">
+          <div class="sales-income-row">
+            <span>Tahsil Edilmiş Tutar</span>
+            <strong id="salesPaid">₺0,00</strong>
+          </div>
+          <div class="sales-income-row">
+            <span>Tahsil Edilmemiş Tutar</span>
+            <strong id="salesUnpaid">₺0,00</strong>
+          </div>
+          <div class="sales-income-row total">
+            <span>Toplam Satış</span>
+            <strong id="salesTotal">₺0,00</strong>
+          </div>
+        </div>
+      </div>
+
+      <p class="sales-status" id="salesStatus" hidden></p>
+    </div>
+
+    <!-- Ödeme listesi bottom sheet -->
+    <div class="sales-sheet-backdrop" id="salesSheetBackdrop" hidden></div>
+    <div class="sales-sheet" id="salesSheet" hidden>
+      <div class="sales-sheet-handle-row">
+        <div class="sales-sheet-handle"></div>
+        <button type="button" class="sales-sheet-close" id="salesSheetClose" aria-label="Kapat">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="sales-sheet-list" id="salesPayments"></div>
+    </div>
+  </div>
+
+  <!-- ==================== AYARLAR EKRANI ==================== -->
+  <div id="settingsView" class="settings-view" hidden>
+    <header class="settings-header">
+      <button type="button" class="settings-back" id="settingsBack" aria-label="Geri">
+        <i data-lucide="arrow-left"></i>
+      </button>
+      <h1>Ayarlar</h1>
+    </header>
+    <div class="settings-body">
+      <div class="settings-section">
+        <div class="settings-section-title">Görünüm</div>
+        <button type="button" class="settings-item" id="openVisualEditor">
+          <div class="settings-item-icon"><i data-lucide="palette"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">Görsel Tasarım Editörü</div>
+            <div class="settings-item-desc">Bileşenleri sürükle-bırak ile düzenle, özellikleri değiştir</div>
+          </div>
+          <i data-lucide="chevron-right" class="settings-item-arrow"></i>
+        </button>
+        <button type="button" class="settings-item" id="openThemePicker">
+          <div class="settings-item-icon"><i data-lucide="swatch-book"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">Temalar</div>
+            <div class="settings-item-desc">10 renk teması; harita da temaya uyar</div>
+          </div>
+          <i data-lucide="chevron-right" class="settings-item-arrow"></i>
+        </button>
+        <div class="settings-item kv-ui-box" id="mapThemeCard">
+          <div class="settings-item-icon"><i data-lucide="map"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">Harita Teması</div>
+            <div class="settings-item-desc">Renkler seçtiğin temaya uyar. Otomatik: koyu temada harita da koyu olur.</div>
+            <div class="kv-ui-seg" role="group" aria-label="Harita teması" id="mapThemeSeg">
+              <button type="button" data-map-theme="auto">Otomatik</button>
+              <button type="button" data-map-theme="light">Açık</button>
+              <button type="button" data-map-theme="dark">Koyu</button>
+            </div>
+          </div>
+        </div>
+        <div class="settings-item kv-ui-box" id="uiPrefsCard">
+          <div class="settings-item-icon"><i data-lucide="type"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">Boyut ve Okunabilirlik</div>
+            <div class="settings-item-desc">Uygulamadaki her şeyi küçült / büyüt. Sipariş kartları ekran genişliğinde kalır.</div>
+
+            <div class="kv-ui-row"><span>Arayüz boyutu</span><b id="uiScaleVal">100%</b></div>
+            <div class="kv-ui-slider">
+              <span aria-hidden="true">A</span>
+              <input type="range" id="uiScale" min="80" max="130" step="5" value="100" aria-label="Arayüz boyutu">
+              <span aria-hidden="true" class="kv-ui-big">A</span>
+            </div>
+
+            <div class="kv-ui-row"><span>Yazı okunabilirliği</span></div>
+            <div class="kv-ui-seg" role="group" aria-label="Yazı okunabilirliği">
+              <button type="button" data-read="0">Normal</button>
+              <button type="button" data-read="1">Okunaklı</button>
+              <button type="button" data-read="2">Yüksek</button>
+            </div>
+
+            <div class="kv-ui-sample" id="uiSample" aria-hidden="true">
+              <div class="kv-ui-sample-title" id="uiSampleTitle">Ayşe Yılmaz · #48213</div>
+              <div class="kv-ui-sample-desc" id="uiSampleDesc">Atatürk Mah. Gül Sok. No:14 · 1.8 km</div>
+            </div>
+
+            <div class="kv-ui-actions">
+              <button type="button" class="kv-ui-btn kv-ui-save" id="uiSave" disabled>Kaydet</button>
+              <button type="button" class="kv-ui-btn kv-ui-reset" id="uiReset">Varsayılan</button>
+            </div>
+          </div>
+        </div>
+        <button type="button" class="settings-item" data-anim-key="page" role="switch" aria-checked="true">
+          <div class="settings-item-icon"><i data-lucide="sparkles"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">Sayfa Animasyonu</div>
+            <div class="settings-item-desc">Sayfa değişince siparişler sırayla belirsin, sayılar 0'dan yükselsin</div>
+          </div>
+          <span class="settings-switch" aria-hidden="true"><span class="settings-switch-knob"></span></span>
+        </button>
+        <button type="button" class="settings-item" data-anim-key="neworder" role="switch" aria-checked="true">
+          <div class="settings-item-icon"><i data-lucide="bell-ring"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">Yeni Sipariş Vurgusu</div>
+            <div class="settings-item-desc">Listeye yeni düşen sipariş belirip kısa süre parlasın</div>
+          </div>
+          <span class="settings-switch" aria-hidden="true"><span class="settings-switch-knob"></span></span>
+        </button>
+        <button type="button" class="settings-item" data-anim-key="screen" role="switch" aria-checked="true">
+          <div class="settings-item-icon"><i data-lucide="layers"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">Ekran ve Pencere Geçişleri</div>
+            <div class="settings-item-desc">Ayarlar, satışlar, pencereler ve müşteri bilgisi yumuşak açılsın</div>
+          </div>
+          <span class="settings-switch" aria-hidden="true"><span class="settings-switch-knob"></span></span>
+        </button>
+        <button type="button" class="settings-item" data-anim-key="micro" role="switch" aria-checked="true">
+          <div class="settings-item-icon"><i data-lucide="mouse-pointer-click"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">Küçük Efektler</div>
+            <div class="settings-item-desc">Düğme basma, mesafe geçişi, satış rakamları, boş sayfa ikonunun süzülmesi</div>
+          </div>
+          <span class="settings-switch" aria-hidden="true"><span class="settings-switch-knob"></span></span>
+        </button>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-section-title">Hesap</div>
+        <div class="settings-item static">
+          <div class="settings-item-icon"><i data-lucide="user"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title" id="settingsCourierName">Kurye</div>
+            <div class="settings-item-desc" id="settingsCourierId">#—</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Yönetici: Hesap Yönetimi (sadece admin görünür) -->
+      <div class="settings-section" id="adminSection" hidden>
+        <div class="settings-section-title">Hesap Yönetimi</div>
+        <div class="admin-stats" id="adminStats">
+          <span>Toplam: <strong id="statTotal">0</strong></span>
+          <span>Aktif: <strong id="statActive">0</strong></span>
+          <span>Engelli: <strong id="statBlocked">0</strong></span>
+        </div>
+        <button type="button" class="settings-item" id="adminRefreshUsers">
+          <div class="settings-item-icon"><i data-lucide="refresh-cw"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">Kullanıcı Listesini Yenile</div>
+            <div class="settings-item-desc">Firebase kullanıcılarını getir</div>
+          </div>
+          <i data-lucide="chevron-right" class="settings-item-arrow"></i>
+        </button>
+        <div id="adminUsersList" class="admin-users-list"></div>
+        <div class="settings-section-title">Kuryeler</div>
+        <p class="courier-admin-note">Yeni kuryeler, Adisyo'da ilk siparişlerini alınca kendiliğinden eklenir. Ayrılan kuryeyi buradan gizleyebilirsin.</p>
+        <div id="adminCouriers" class="courier-admin-list"></div>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-section-title">Uygulama</div>
+        <div class="settings-item static">
+          <div class="settings-item-icon"><i data-lucide="info"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">Sürüm</div>
+            <div class="settings-item-desc" id="appVersionLabel">Adisyo Remod By Swind : 1.0.0</div>
+          </div>
+        </div>
+        <button type="button" class="settings-item" id="checkUpdateBtn">
+          <div class="settings-item-icon"><i data-lucide="download"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">Güncelleme Kontrolü</div>
+            <div class="settings-item-desc">Yeni sürüm var mı bak</div>
+          </div>
+          <i data-lucide="chevron-right" class="settings-item-arrow"></i>
+        </button>
+      </div>
+
+      <div class="settings-section settings-logout-section">
+        <button type="button" class="settings-item settings-logout" id="settingsLogout">
+          <div class="settings-item-icon"><i data-lucide="log-out"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">Çıkış Yap</div>
+            <div class="settings-item-desc">Hesabınızdan güvenli şekilde çıkış yapın</div>
+          </div>
+          <i data-lucide="chevron-right" class="settings-item-arrow"></i>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Çıkış onay penceresi -->
+  <div id="logoutConfirmModal" class="logout-modal" hidden aria-hidden="true">
+    <div class="logout-modal-backdrop" data-logout-cancel></div>
+    <div class="logout-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="logoutModalTitle" aria-describedby="logoutModalMessage">
+      <div class="logout-modal-title" id="logoutModalTitle">Çıkış Yap</div>
+      <div class="logout-modal-message" id="logoutModalMessage">Oturumunuzu kapatmak istiyor musunuz?</div>
+      <div class="logout-modal-actions">
+        <button type="button" class="logout-modal-button logout-modal-cancel" data-logout-cancel>İptal</button>
+        <button type="button" class="logout-modal-button logout-modal-confirm" id="logoutConfirmButton">Çıkış Yap</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Genel uygulama modalı (güncelleme, ban, uyarı vb.) -->
+  <div id="appModal" class="logout-modal app-modal" hidden aria-hidden="true">
+    <div class="logout-modal-backdrop" data-app-modal-cancel></div>
+    <div class="logout-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="appModalTitle" aria-describedby="appModalMessage">
+      <div class="logout-modal-title" id="appModalTitle">Bilgi</div>
+      <div class="logout-modal-message" id="appModalMessage"></div>
+      <div class="logout-modal-actions" id="appModalActions">
+        <button type="button" class="logout-modal-button logout-modal-cancel" id="appModalCancel" data-app-modal-cancel>İptal</button>
+        <button type="button" class="logout-modal-button logout-modal-confirm" id="appModalConfirm">Tamam</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
