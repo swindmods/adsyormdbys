@@ -23,6 +23,7 @@
     // Dönüş yönü ters çıkarsa (harita sağa dönerken sola dönüyorsa) -1 yapın.
     azimuthSign: 1,
     focal: 2.29,              // kamera odak uzaklığı / harita yüksekliği (eğimli bakışta boşluk hesabı)
+    declination: 6,          // Erzincan'da pusula ile gerçek kuzey arasındaki fark (derece)
     libTimeoutMs: 15000,
     debug: false,             // haritanın üstünde küçük teşhis satırı (sorun çözülünce false yapın)
     offRouteMeters: 30,      // rotadan bu kadar sapınca yeniden rota
@@ -100,10 +101,17 @@
     if (window.KVDiag) KVDiag.report("harita", "Google harita anahtarı reddedildi (kısıt ya da faturalandırma)");
     if (root) showFatal("Google haritası açılmadı", "Anahtar kabul edilmedi. Yöneticiye haber ver.");
   };
+  // Ekran 2,5-3 kat yoğunlukta çizilince grafik işi ikiye katlanıyor: 2 kat gözle aynı. Telefon yavaş çıkarsa 1,5.
+  var PERF_KEY = "kv_map_perf_v1", perf = 0;
+  try { perf = +localStorage.getItem(PERF_KEY) || 0; } catch (e) {}
+  function capPixels() {
+    var real = window.devicePixelRatio || 1, cap = perf >= 2 ? 1.5 : 2;
+    if (real > cap) try { Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: function () { return cap; } }); } catch (e) {}
+  }
   function loadLib() {
     if (ym) return Promise.resolve(ym);
     if (libPromise) return libPromise;
-    diag("<b>Harita yükleniyor…</b>");
+    diag("<b>Harita yükleniyor…</b>"); capPixels();
     libPromise = new Promise(function (resolve, reject) {
       var done = false, s = document.createElement("script"), timer = 0;
       function fail(msg) {
@@ -146,12 +154,15 @@
       this.g = new gm.Map(el, {
         center: { lat: this.center[1], lng: this.center[0] }, zoom: this.zoom, heading: 0, tilt: 0,
         renderingType: gm.RenderingType ? gm.RenderingType.VECTOR : "VECTOR",
-        restriction: CFG.bounds ? { latLngBounds: CFG.bounds, strictBounds: false } : null, disableDefaultUI: true, clickableIcons: false, keyboardShortcuts: false, gestureHandling: "greedy", isFractionalZoomEnabled: true,
+        mapTypeId: "kurye", restriction: CFG.bounds ? { latLngBounds: CFG.bounds, strictBounds: false } : null, disableDefaultUI: true, clickableIcons: false, keyboardShortcuts: false, gestureHandling: "greedy", isFractionalZoomEnabled: true,
         headingInteractionEnabled: true, tiltInteractionEnabled: true, backgroundColor: p.dark ? "#1f2733" : "#f1f3f4", colorScheme: p.dark ? "DARK" : "LIGHT"
       });
+      // 3 boyutlu binalar kapalı: hem sade hem telefonu yormuyor
+      this.g.mapTypes.set("kurye", new gm.StyledMapType([{ featureType: "landscape.natural", elementType: "geometry.fill", stylers: [{ color: p.dark ? "#1f2a38" : "#f3f4f6" }] }, { featureType: "landscape.man_made", elementType: "geometry", stylers: [{ visibility: "off" }] }], { name: "Kurye" }));
+      this.hud = document.createElement("div"); this.hud.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;z-index:1;pointer-events:none"; el.parentNode.insertBefore(this.hud, el.nextSibling);
       // İğneler tek katmanda durur; harita her kıpırdadığında yerleri birlikte güncellenir
       var O = function () {}; O.prototype = new gm.OverlayView();
-      O.prototype.onAdd = function () { self.pane = this.getPanes().overlayMouseTarget; self.marks.forEach(function (m) { self.pane.appendChild(m.host); }); };
+      O.prototype.onAdd = function () { self.pane = this.getPanes().overlayMouseTarget; self.marks.forEach(function (m) { if (!m.pinned) self.pane.appendChild(m.host); }); };
       O.prototype.draw = function () { self.placeAll(); };
       O.prototype.onRemove = function () {};
       this.ov = new O(); this.ov.setMap(this.g);
@@ -175,6 +186,7 @@
       },
       read: function () {                                       // kullanıcının oynattığı kamerayı oku
         if (this.own) return;
+        this.sent = null;
         var c = this.g.getCenter(), z = this.g.getZoom(); if (!c || z == null) return;
         this.zoom = z; this.azimuth = (this.g.getHeading() || 0) * D2R; this.tilt = (this.g.getTilt() || 0) * D2R;
         var s = this.shift(z, this.azimuth, this.tilt);
@@ -183,6 +195,10 @@
         this.fire("onUpdate");
       },
       push: function () {
+        var q = this.sent, H = this.el.clientHeight, w = 256 * Math.pow(2, this.zoom), da = q && Math.abs(q.a - this.azimuth) % (2 * Math.PI);
+        if (q && q.H === H && q.e === this.eyo && Math.abs(q.z - this.zoom) < 0.0015 && Math.min(da, 2 * Math.PI - da) < 0.0012 && Math.abs(q.t - this.tilt) < 0.0012
+          && Math.abs(mercX(q.c[0]) - mercX(this.center[0])) * w < 0.12 && Math.abs(mercY(q.c[1]) - mercY(this.center[1])) * w < 0.12) return;
+        this.sent = { c: this.center.slice(), z: this.zoom, a: this.azimuth, t: this.tilt, e: this.eyo, H: H };
         var s = this.shift(this.zoom, this.azimuth, this.tilt);
         this.own = 1;
         try {
@@ -233,11 +249,20 @@
     YMapMarker.prototype = {
       attach: function (m) { this.m = m; this.host.style.zIndex = this.p.zIndex || 0; m.marks.push(this); if (m.pane) m.pane.appendChild(this.host); this.move(); },
       detach: function (m) { var i = m.marks.indexOf(this); if (i >= 0) m.marks.splice(i, 1); this.host.remove(); this.m = null; },
-      update: function (o) { if (o.coordinates) { this.p.coordinates = o.coordinates; this.move(); } },
+      update: function (o) { if (o.coordinates) { this.p.coordinates = o.coordinates; if (!this.pinned) this.move(); } },
+      pin: function (on) {
+        var m = this.m; if (!m) return;
+        if (on !== !!this.pinned) {
+          this.pinned = on;
+          if (on) m.hud.appendChild(this.host); else if (m.pane) { m.pane.appendChild(this.host); this.at = ""; this.move(); }
+        }
+        if (on) { var t = "translate3d(" + (m.el.clientWidth / 2).toFixed(1) + "px," + (m.el.clientHeight / 2 + m.eyo).toFixed(1) + "px,0)"; if (t !== this.at) this.host.style.transform = this.at = t; }
+      },
       move: function () { var p = this.m && this.m.ov.getProjection(); if (p) this.place(p); },
       place: function (p) {
-        var c = this.p.coordinates, q = p.fromLatLngToDivPixel(new gm.LatLng(c[1], c[0]));
-        if (q) this.host.style.transform = "translate3d(" + q.x.toFixed(1) + "px," + q.y.toFixed(1) + "px,0)";
+        if (this.pinned) return;
+        var c = this.p.coordinates, q = p.fromLatLngToDivPixel(new gm.LatLng(c[1], c[0])), t = q && "translate3d(" + q.x.toFixed(1) + "px," + q.y.toFixed(1) + "px,0)";
+        if (t && t !== this.at) this.host.style.transform = this.at = t;
       }
     };
 
@@ -263,7 +288,9 @@
       update: function (u) {
         if (u.geometry) this.geometry = u.geometry;
         if (u.style) { this.style = u.style; return this.paint(); }
-        var p = this.path(); this.ln.forEach(function (l) { l.setPath(p); });
+        if (!u.geometry) return;
+        var old = this.ln; this.ln = []; this.paint();
+        setTimeout(function () { old.forEach(function (l) { l.setMap(null); }); }, 220);
       }
     };
     function YMapListener(o) { this.ls = o; }
@@ -437,58 +464,41 @@
 
   // ---------------------------------------------------------------- rota çizgisi (YMapFeature)
   var routeFeats = [];            // [{f, key}]
-  function lineW(z) { return z < 10 ? 3 : z < 14 ? 3 + (z - 10) * 0.75 : z < 17 ? 6 + (z - 14) * (5 / 3) : 11 + Math.min(3, z - 17) * 3; }
-  function lineWC(z) { return z < 10 ? 5 : z < 14 ? 5 + (z - 10) * 1 : z < 17 ? 9 + (z - 14) * 2 : 15 + Math.min(3, z - 17) * (11 / 3); }
+  // Kalınlık üç basamak: her yakınlaşmada çizgileri yeniden çizdirmek telefonu kastırıyor
+  function lineW(z) { return z < 12.5 ? 5 : z < 15.5 ? 7 : 11; }
+  function lineWC(z) { return lineW(z) + 4; }
   // Google Maps benzeri rota renkleri: açık temada mavi/beyaz, koyu temada turkuaz/lacivert.
-  function routeStyle(p, z) {
-    var w = lineW(z), wc = lineWC(z), dark = effectiveTheme() === "dark", P = pal;
-    var casing = dark ? "#0A4F80" : "#1B0A7A";
-    var primary = p && p.leg === 0;
-    if (P) {                                                 // temanın kendi harita paleti
-      if (p && p.walk) return { simplificationRate: 0, stroke: [{ color: P.route, width: 5, dash: [2, 9] }] };
-      if (p && p.dashed) return { simplificationRate: 0, stroke: [{ color: P.route, width: 4, dash: [6, 6] }, { color: P.casing, width: Math.max(wc, 8) }] };
-      return { simplificationRate: 0, stroke: [
-        { color: primary ? P.route : P.next, width: Math.round(w * 10) / 10 },
-        { color: primary ? P.casing : P.nextCasing, width: Math.round(wc * 10) / 10 }
-      ]};
-    }
-    if (p && p.walk) {
-      return { simplificationRate: 0, stroke: [{ color: dark ? "#02E8FF" : "#4611F5", width: 5, dash: [2, 9] }] };
-    }
-    if (p && p.dashed) {
-      return { simplificationRate: 0, stroke: [
-        { color: dark ? "#00BFFF" : "#4611F5", width: 4, dash: [6, 6] },
-        { color: dark ? casing : "#FFFFFF", width: Math.max(wc, 8) }
-      ]};
-    }
-    return { simplificationRate: 0, stroke: [
-      { color: primary ? (dark ? "#02E8FF" : "#4611F5") : (dark ? "#448CBE" : "#B7C8FF"), width: Math.round(w * 10) / 10 },
-      { color: primary ? casing : (dark ? "#00227A" : "#2F4BE0"), width: Math.round(wc * 10) / 10 }
-    ]};
+  function routeStyle(p, z) {                                 // renkler Google Haritalar'daki gibi, temadan bağımsız
+    var dark = effectiveTheme() === "dark", main = dark ? "#4C8DFF" : "#0F53FF", edge = dark ? "#1B3F94" : "#0A11D8", w = lineW(z), wc = lineWC(z);
+    if (p && p.walk) return { stroke: [{ color: main, width: 7, dash: [2, 6] }] };
+    if (p && p.dashed) return { stroke: [{ color: main, width: 4, dash: [6, 6] }] };
+    return { stroke: [{ color: main, width: Math.round(w * 10) / 10 }, { color: edge, width: Math.round((w + Math.min(4, wc - w)) * 10) / 10 }] };
   }
-  function styleKey(p, z) { return themeKey() + (p && p.walk ? "w" : p && p.dashed ? "d" : "s") + (p && p.leg === 0 ? "0" : "n") + Math.round(z * 4); }
+  function styleKey(p, z) { return effectiveTheme() + (p && p.walk ? "w" : p && p.dashed ? "d" : "s") + lineW(z); }
+  function sameLine(a, b) { return a === b || !!a && a.length === b.length && String(a[0]) === String(b[0]) && String(a[a.length - 1]) === String(b[b.length - 1]); }
   function setRouteFeatures(feats) {
     if (!mapReady) return;
     var z = mlZoom();
     for (var i = 0; i < feats.length; i++) {
       var ft = feats[i], geom = { type: "LineString", coordinates: ft.geometry.coordinates }, key = styleKey(ft.properties, z);
       if (routeFeats[i]) {
-        var u = { geometry: geom };
-        if (routeFeats[i].key !== key) { u.style = routeStyle(ft.properties, z); routeFeats[i].key = key; }
-        try { routeFeats[i].f.update(u); } catch (e) {}
+        var u = {}, chg = false;
+        if (!sameLine(routeFeats[i].line, geom.coordinates)) { u.geometry = geom; chg = true; }          // değişmeyen çizgiye dokunma
+        if (routeFeats[i].key !== key) { u.style = routeStyle(ft.properties, z); routeFeats[i].key = key; chg = true; }
+        if (chg) try { routeFeats[i].f.update(u); } catch (e) {}
       } else {
         var f = new ym.YMapFeature({ geometry: geom, style: routeStyle(ft.properties, z) });
         map.addChild(f);
         routeFeats[i] = { f: f, key: key, props: ft.properties };
       }
-      routeFeats[i].props = ft.properties;
+      routeFeats[i].props = ft.properties; routeFeats[i].line = geom.coordinates;
     }
     while (routeFeats.length > feats.length) { try { map.removeChild(routeFeats.pop().f); } catch (e) {} }
   }
   // Zoom değişince çizgi kalınlıklarını güncelle (kare başına en fazla bir kez, kovası değişince)
   var lastWidthBucket = -1;
   function refreshRouteWidths() {
-    var z = mlZoom(), b = Math.round(z * 4);
+    var z = mlZoom(), b = lineW(z);
     if (b === lastWidthBucket) return; lastWidthBucket = b;
     routeFeats.forEach(function (r) {
       var k = styleKey(r.props, z);
@@ -749,7 +759,7 @@
   }
   function altStyle() {
     var dark = effectiveTheme() === "dark", z = mlZoom();
-    return { stroke: [{ color: dark ? "#7C8AA8" : "#A9B6D3", width: lineW(z) }, { color: dark ? "#46536E" : "#7A8AB0", width: lineWC(z) }] };
+    return { stroke: [{ color: dark ? "#51679C" : "#BCCEFB", width: lineW(z) }, { color: dark ? "#36466E" : "#6A83D7", width: lineW(z) + 3 }] };
   }
   function drawAlts() {
     wipeAlts();
@@ -799,6 +809,13 @@
       if (end <= fromIdx) { start = end; continue; }                       // bu bacak tamamen geçildi
       if (start <= fromIdx) line = (fromPt ? [fromPt] : [route.coords[fromIdx]]).concat(route.coords.slice(fromIdx + 1, end + 1));
       else line = route.coords.slice(start, end + 1);
+      if (start <= fromIdx) {                                    // sürerken yalnız öndeki kısa parça kısalır, uzun kalan kısım sabit durur
+        var cut = route.cut || 0;
+        if (cut <= fromIdx + 1 || route.cum[cut] - route.prog < 25) { cut = fromIdx + 1; while (cut < end && route.cum[cut] - route.prog < 220) cut++; route.cut = cut; }
+        cut = Math.min(cut, end);
+        feats.push({ type: "Feature", properties: { leg: l }, geometry: { type: "LineString", coordinates: [line[0]].concat(route.coords.slice(fromIdx + 1, cut + 1)) } });
+        line = route.coords.slice(cut, end + 1); if (line.length < 2) line = [route.coords[end], route.coords[end]];
+      }
       if (line.length >= 2) feats.push({ type: "Feature", properties: { leg: l }, geometry: { type: "LineString", coordinates: line } });
       start = end;
     }
@@ -806,6 +823,13 @@
       if (w) feats.push({ type: "Feature", properties: { leg: l, walk: 1 }, geometry: { type: "LineString", coordinates: w } });
     });
     return feats;
+  }
+  // Rota üzerinde m metre ilerideki nokta: çizginin ucu okun arkasında kalmasın
+  function ahead(i, pt, m) {
+    var c = route.coords, end = route.legEnd[0];
+    while (i < end - 1 && i < c.length - 2) { var d = hav(pt, c[i + 1]); if (d >= m) break; m -= d; i++; pt = c[i]; }
+    var L = hav(pt, c[i + 1]), k = L > 0 ? Math.min(0.98, m / L) : 0;
+    return { i: i, pt: [pt[0] + (c[i + 1][0] - pt[0]) * k, pt[1] + (c[i + 1][1] - pt[1]) * k] };
   }
   function drawRoute(fromIdx, fromPt) { if (route) setSrc("kv-route", legFeatures(fromIdx, fromPt)); }
   function setRouteSrc(t) { var el = root.querySelector("#kvSrc"); if (el) { el.textContent = t; el.hidden = !t; } }
@@ -853,7 +877,7 @@
         var seg = [route.coords[nr.i], route.coords[Math.min(route.coords.length - 1, nr.i + 1)]];
         snappedHd = brg(seg[0], seg[1]);
         // yol kenarını yiyen çizgi (en çok 4 Hz)
-        if (Date.now() - lastTrim > 250) { lastTrim = Date.now(); drawRoute(nr.i, nr.pt); }
+        if (Date.now() - lastTrim > 900) { lastTrim = Date.now(); var hd0 = ahead(nr.i, nr.pt, vel * 0.8); drawRoute(hd0.i, hd0.pt); }
       } else { snapInfo = null; snappedHd = null; }
     }
     // varış
@@ -870,11 +894,17 @@
   var touching = false, lastTouchEvt = 0, touchN = 0, gestStart = null, everMoved = false;
   function touchingNow() { return touching && Date.now() - lastTouchEvt < 1500; }
   var justShown = true, lastFrame = 0, lastCam = { lat: 0, lng: 0, b: 0, z: 0, p: 0 }, meEl = null, meMarker = null, lastAccPx = -1, lastPxT = 0, camZoom = 0, lastMoveTs = 0;
+  var slowPhone = perf >= 1, slowN = 0;                      // telefon 60 kareyi taşıyamıyorsa 30 kareye in, onu da taşıyamıyorsa bir sonraki açılışta görüntüyü hafiflet
+  function lighter(n) { if (perf >= n) return; perf = n; slowN = 0; try { localStorage.setItem(PERF_KEY, String(n)); } catch (e) {} }
   function frame(ts) {
     rafId = requestAnimationFrame(frame);
     if (!visible || !mapReady) return;
-    if (lastFrame && ts - lastFrame < (vel > 1 ? 33 : 100)) return;
+    if (lastFrame && ts - lastFrame < (vel > 1 || compassOn() ? slowPhone ? 32 : 15 : 90)) return;
     var dt = lastFrame ? Math.min(0.1, (ts - lastFrame) / 1000) : 0.016; lastFrame = ts;
+    if (perf < 2 && (vel > 1 || compassOn())) {
+      slowN = dt > (slowPhone ? 0.055 : 0.026) ? slowN + 1 : Math.max(0, slowN - 1);
+      if (slowN > 45) { lighter(slowPhone ? 2 : 1); slowPhone = true; }
+    }
     if (!disp.ready || !K || !meMarker) return;
     if (meEl.style.visibility === "hidden") meEl.style.visibility = "visible";
 
@@ -897,19 +927,24 @@
     var a = 1 - Math.exp(-dt / (vel > 1 ? 0.16 : 0.35));
     if (justShown) { disp.lat = tgt.lat; disp.lng = tgt.lng; justShown = false; a = 1; }
     disp.lat += (tgt.lat - disp.lat) * a; disp.lng += (tgt.lng - disp.lng) * a;
-    var still = !(vel > 1.0 || fixInfo.heading != null);
+    var onRoad = lastMoveTs > 0 && ts - lastMoveTs < 20000 && stops.length > 0;
+    var live = vel < 1.5 && compassOn() && !onRoad;                       // yavaşken yönü telefonun kendisi söyler
+    if (live) hdTarget = compass.hd;
+    var still = !live && !(vel > 1.0 || fixInfo.heading != null);
+    if (still && onRoad) { hdTarget = disp.hd; still = false; }
     if (still && mode === "heading" && route && route.coords.length > 1) {       // dururken yön bilinmiyor: Google gibi rotanın gidiş yönüne bak
       var ri = Math.min(route.idx, route.coords.length - 2), rj = ri + 1; while (rj < route.coords.length - 1 && hav(route.coords[ri], route.coords[rj]) < 15) rj++;
       hdTarget = brg(route.coords[ri], route.coords[rj]); still = false;
     }
-    if (!still) disp.hd = lerpAngle(disp.hd, hdTarget, 1 - Math.exp(-dt / 0.28));
+    if (!still) disp.hd = lerpAngle(disp.hd, hdTarget, 1 - Math.exp(-dt / (live ? 0.09 : 0.28)));
+    meEl.classList.toggle("kv-me-dir", live || !still);
 
     meMarker.update({ coordinates: [disp.lng, disp.lat] });
     var bearing = camBearing();
     meEl.firstChild.style.transform = "rotate(" + (disp.hd - bearing).toFixed(1) + "deg)";
     // Hareket halinde Google tarzı ok; kısa duruşlarda (kırmızı ışık vb.) 5 sn daha kalır
     if (vel > 1.2) lastMoveTs = ts;
-    var moving = mode === "heading" || lastMoveTs > 0 && ts - lastMoveTs < 5000;
+    var moving = mode === "heading" || navOn && stops.length > 0;
     meEl.classList.toggle("kv-me-moving", moving);
     if (moving) {
       var sq = Math.cos(camPitch() * D2R).toFixed(3);      // harita eğimine göre yere yatır
@@ -936,13 +971,14 @@
         var tz = Math.max(vel < 6 ? 17.1 : vel < 12 ? 16.7 : vel < 20 ? 16 : 15.2, closeUp());
         if (Date.now() > userZoomUntil) { camZoom += (tz - camZoom) * (1 - Math.exp(-dt / 1.0)); cam.zoom = camZoom; } else camZoom = mlZoom();
         // Yön: hareket ederken gidiş yönüne YUMUŞAK dön (sağa/sola dönüşte harita akıcı döner)
-        if (vel > 1.5 || fixInfo.heading != null || !still) cam.bearing = lerpAngleCam(bearing, disp.hd, dt);
+        if (vel > 1.5 || fixInfo.heading != null || !still) cam.bearing = live ? lerpAngle(bearing, disp.hd, 1 - Math.exp(-dt / 0.18)) : lerpAngleCam(bearing, disp.hd, dt);
         var cp = camPitch();
         if (vel > 1.5) everMoved = true;
         // Dururken eğimi de değiştirme: ilk hareketten sonra kamera açısı olduğu gibi kalır
-        var pt = 55;   // navigasyon modunda dururken de perspektif
+        var pt = nearEnd > 0 ? 38 + 17 * clamp((nearEnd - 40) / 160, 0, 1) : 55;   // navigasyon modunda dururken de perspektif
         cam.pitch = clamp(cp + (pt - cp) * (1 - Math.exp(-dt / 0.6)), 0, 62);
         var panelH = (ui.panel && !ui.panel.classList.contains("hide")) ? clamp((ui.panel.offsetHeight || 0) - gap, 0, H * 0.45) : 0;
+        if (!ui.sheet.hidden) panelH = clamp((ui.sheet.offsetHeight || 0) + 12 - gap, 0, H * 0.6);   // kart açıkken ok kartın üstünde kalır, açı ve yakınlık değişmez
         tgtTop = H * 0.44; tgtBot = panelH;                  // ok ekranın alt dörtte birinde, önü açık
       } else {   // follow: kuzey yukarı, düz bakış
         cam.pitch = clamp(camPitch() * Math.exp(-dt / 0.35), 0, 62);
@@ -963,23 +999,51 @@
       if (pT !== lastPadT || pB !== lastPadB) { setPad(pT, pB); lastPadT = pT; lastPadB = pB; }
       camSet(cam);
     }
+    meMarker.pin(mode !== "free" && !recenter && !touchingNow());
     updateCompass();
   }
   // Dönüşe ya da kapıya yaklaşınca yakınlaş (saniyede en çok 2 kez hesaplanır)
-  var closeAt = 0, closeZ = 0;
+  var closeAt = 0, closeZ = 0, closeHold = 0, nearEnd = 0;   // nearEnd: kapıya kalan metre (200 altındaysa)
   function closeUp() {
     if (Date.now() - closeAt < 500) return closeZ;
-    closeAt = Date.now(); closeZ = 0;
-    if (!route || !snapInfo && vel > 1.5) return 0;
+    closeAt = Date.now();
+    if (!route) { nearEnd = 0; return closeZ = 0; }
+    if (!snapInfo && vel > 1.5 || Date.now() < closeHold) return closeZ;      // bir an rotadan kaysa da yakınlık gidip gelmesin
     var c = route.coords, i = route.idx, look = Math.max(70, vel * 9), end = route.legEnd[0], left = (route.cum[end] || 0) - route.prog;
-    if (left > 0 && left < 90) return closeZ = 17.8;
+    var gate = stops[0] && myPos() ? hav(myPos(), stops[0].ll) : left; left = Math.max(left, Math.min(gate, 400));
+    nearEnd = left < 200 ? Math.max(1, left) : 0;
+    // Rota biterken Google gibi yakınlaş: ok ile kapı ekranda birlikte dursun
+    if (nearEnd) return closeZ = clamp(Math.log((ui.canvas.clientHeight || 600) * 0.6 * 156543 * Math.cos(disp.lat * D2R) / Math.max(nearEnd, 30)) / Math.LN2 - ZO(), 17.1, 18.6);
     for (var k = i + 1; k < c.length - 1 && route.cum[k] - route.prog < look; k++) {
       var a = k; while (a > 0 && hav(c[a], c[k]) < 12) a--;
       var b = k; while (b < c.length - 1 && hav(c[b], c[k]) < 12) b++;
-      if (Math.abs(angDiff(brg(c[a], c[k]), brg(c[k], c[b]))) > 40) return closeZ = 17.7;
+      if (Math.abs(angDiff(brg(c[a], c[k]), brg(c[k], c[b]))) > 40) { closeHold = Date.now() + 4000; return closeZ = 17.7; }
     }
-    return 0;
+    return closeZ = 0;
   }
+  // ---- Pusula: telefon sağa sola çevrilince konum ışığı (sürüşte ok ve harita) anında döner ----
+  var compass = { hd: 0, at: 0, bad: 0 };
+  function onTilt(e) {
+    var hd = null;
+    if (e.webkitCompassHeading != null && isFinite(e.webkitCompassHeading)) hd = e.webkitCompassHeading;       // iPhone
+    else if (e.absolute && e.alpha != null) {
+      // Yatay tutuluyorsa telefonun üst kenarı, dik tutuluyorsa arkasının baktığı yön
+      var a = e.alpha * D2R, b = (e.beta || 0) * D2R, g = (e.gamma || 0) * D2R;
+      var E = -Math.cos(b) * Math.sin(a) - (Math.cos(a) * Math.sin(g) + Math.cos(g) * Math.sin(a) * Math.sin(b));
+      var N = Math.cos(a) * Math.cos(b) - (Math.sin(a) * Math.sin(g) - Math.cos(a) * Math.cos(g) * Math.sin(b));
+      if (Math.abs(E) + Math.abs(N) < 0.15) return;
+      hd = Math.atan2(E, N) / D2R + CFG.declination;
+    }
+    if (hd == null) return;
+    hd += (window.screen && screen.orientation && screen.orientation.angle) || 0;
+    hd = (hd % 360 + 360) % 360;
+    if (Date.now() - compass.at > 3000) compass.hd = hd;
+    else if (Math.abs(angDiff(compass.hd, hd)) > 1.5) compass.hd = lerpAngle(compass.hd, hd, 0.5);          // titremeyi yut
+    compass.at = Date.now();
+  }
+  window.addEventListener("deviceorientationabsolute", onTilt, true);
+  window.addEventListener("deviceorientation", onTilt, true);
+  function compassOn() { return Date.now() - compass.at < 3000; }
   function lerpAngleCam(cur, target, dt) { return lerpAngle(((cur % 360) + 360) % 360, target, 1 - Math.exp(-dt / 0.35)); }
 
   // ---------------------------------------------------------------- arayüz
@@ -1025,7 +1089,7 @@
       if (e.target.closest("[data-alts]")) return askAlts();
       if (e.target.closest("[data-auto-order]")) return autoOrder();
       var row = e.target.closest("[data-stop]"); if (!row) return;
-      var s = stops[+row.getAttribute("data-stop")]; if (s) focusStop(s);
+      var s = stops[+row.getAttribute("data-stop")]; if (s) focusStop(s, true);
     });
     ui.sheet.addEventListener("click", function (e) { if (e.target.closest("[data-close]")) closeSheet(); if (e.target.closest("[data-zoom]")) { var s = stops[+e.target.closest("[data-zoom]").getAttribute("data-zoom")]; if (s) { setMode("free"); camSet({ center: s.ll, zoom: 17, bearing: 0, pitch: 0, duration: 450 }); } } });
   }
@@ -1189,12 +1253,16 @@
       stopMarkers.push(addMarker(el, s.ll, { z: 1000, onClick: function () { tapStop(s); } }));
     });
   }
-  function focusStop(s) {
+  // Müşteri seçilince kameranın yakınlığı, eğimi, yönü ve takibi değişmez. Yalnız serbest gezerken durak görünmüyorsa oraya kayılır.
+  function focusStop(s, fromList) {
     openSheet(s);
+    var el = stopEls[stops.indexOf(s)], c = ui.canvas.getBoundingClientRect(), r = el && el.getBoundingClientRect(), low = Math.min(c.bottom, window.innerHeight);
+    if (!ui.sheet.hidden) low = Math.min(low, ui.sheet.getBoundingClientRect().top);
+    var seen = r && r.left > c.left && r.right < c.right && r.top > c.top + 40 && r.bottom < low;
+    if (seen || mode !== "free" && !fromList) return;
     setMode("free");
-    // Eski davranış: alttan 230 px boşluk bırakıp durağı kalan alanın ortasına getir
-    var z = Math.max(mlZoom(), 16.2), W = ui.canvas.clientWidth || 360, H = ui.canvas.clientHeight || 640;
-    camSet({ center: centerFor(s.ll, z, W / 2, (H - 230 + gap) / 2), zoom: z, bearing: 0, pitch: 0, duration: 450 });
+    setPad(0, Math.max(0, c.bottom - low)); lastPadT = lastPadB = -1; padCur = { top: 0, bottom: Math.max(0, c.bottom - low) };
+    camSet({ center: s.ll, duration: 450 });
   }
   function openSheet(s) {
     var o = s.o, idx = stops.indexOf(s);
@@ -1419,7 +1487,7 @@
 
     meEl = document.createElement("div"); meEl.className = "kv-me";
     meEl.innerHTML = '<div class="kv-me-cone-wrap"><div class="kv-me-cone"></div></div><div class="kv-me-acc"></div><div class="kv-me-dot"></div>' +
-      '<div class="kv-me-nav"><div class="kv-me-disk"></div><svg class="kv-me-arrow" viewBox="0 0 40 40"><path d="M20 4L35 34L20 27L5 34Z"/></svg></div>';
+      '<div class="kv-me-nav"><div class="kv-me-disk"></div><svg class="kv-me-arrow" viewBox="0 0 40 40"><path d="M20 3L35 35L20 28L5 35Z"/></svg></div>';
     meEl.style.transform = "translate(-50%,-50%)";                         // eski anchor:"center" karşılığı
     meMarker = addMarker(meEl, CFG.startCenter, { z: 2000, passive: true });
     meEl.style.visibility = "hidden";

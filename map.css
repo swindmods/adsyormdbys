@@ -123,8 +123,6 @@
 .kv-me-disk { position: absolute; left: -33px; top: -33px; width: 66px; height: 66px; border-radius: 50%; background: var(--kv-disk, rgba(255,255,255,.88)); box-shadow: 0 1px 8px rgba(0,0,0,.22); }
 .kv-me-arrow { position: absolute; left: -20px; top: -20px; width: 40px; height: 40px; overflow: visible; }
 .kv-me-arrow path { fill: var(--kv-arrow, #1553f5); stroke: var(--kv-arrow, #1553f5); stroke-width: 2; stroke-linejoin: round; }
-.kv-dark .kv-me-disk { background: var(--kv-disk, rgba(26,86,214,.95)); }
-.kv-dark .kv-me-arrow path { fill: var(--kv-arrow, #e3ecff); stroke: var(--kv-arrow, #e3ecff); }
 .kv-me.kv-me-moving .kv-me-nav { opacity: 1; }
 .kv-me.kv-me-moving .kv-me-dot, .kv-me.kv-me-moving .kv-me-acc, .kv-me.kv-me-moving .kv-me-cone-wrap { opacity: 0; }
 
@@ -185,3 +183,17 @@ button.kv-li-no { width: 100%; border: 0; font: inherit; text-align: left; color
 .kv-next { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .kv-next span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kv-next button { appearance: none; flex: none; min-height: 34px; padding: 0 13px; border: 1px solid var(--kv-line); border-radius: 999px; background: transparent; color: var(--kv-blue); font: inherit; font-size: 13px; font-weight: 700; }
+
+/* Google'ın konum işareti: mavi nokta + bakılan yöne ışık; sürüşte beyaz kenarlı mavi ok */
+.kv-me-dot { inset: 1px; background: #4285f4; border: 3px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.4); }
+.kv-me-acc { background: #4285f4; border-color: #4285f4; opacity: .15; }
+.kv-me-cone-wrap { transition: opacity .2s; }
+.kv-me.kv-me-dir .kv-me-cone-wrap { opacity: 1; }
+.kv-me-cone { left: -32px; top: -58px; width: 64px; height: 58px; opacity: .8; background: radial-gradient(circle at 50% 100%, rgba(66,133,244,.95) 0, rgba(66,133,244,.45) 45%, rgba(66,133,244,0) 100%); clip-path: polygon(50% 100%, 6% 0, 94% 0); }
+.kv-me.kv-me-moving .kv-me-cone-wrap { opacity: 0; }
+.kv-me-disk { left: -24px; top: -20px; width: 48px; height: 48px; background: radial-gradient(circle, rgba(0,0,0,.34) 0, rgba(0,0,0,0) 68%); box-shadow: none; }
+.kv-me-arrow { left: -24px; top: -24px; width: 48px; height: 48px; }
+.kv-me-arrow path { fill: #4285f4; stroke: #fff; stroke-width: 3.6; }
+
+/* kapalı panel hep aynı boyda: harita yeniden boyutlanıp göz kırpmasın */
+.kv-panel:not(.open) { min-height: 98px; }
