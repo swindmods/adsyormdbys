@@ -198,7 +198,7 @@
       function end(fn, v) { if (over) return; over = true; clearTimeout(t); fn(v); }
       function got(code, body) {
         if (code === 200) { try { return end(ok, JSON.parse(body)); } catch (e) { return end(no, fail("net")); } }
-        var e = fail(code === 401 || code === 403 ? "key" : code === 429 ? "limit" : "net"); e.code = code;
+        var e = fail(code === 401 || code === 403 ? "key" : code === 429 ? "limit" : "net"); e.code = code; if (e.kind === "key" && window.KVDiag) KVDiag.report("adres", "Yandex anahtarı reddedildi (HTTP " + code + ")");
         try { var j = JSON.parse(body); e.text = j.message || j.error || ""; } catch (x) {}
         end(no, e);
       }
@@ -386,7 +386,8 @@
   var SHORT = { etp: "etap", etab: "etap", blk: "blok", mrkz: "merkez", mrkezi: "merkezi", hst: "hastanesi", hast: "hastanesi", cadde: "caddesi", soka: "sokak", skk: "sokak", sokk: "sokak", aprt: "apt", aptt: "apt", dai: "daire", tki: "toki", hstn: "hastanesi", okl: "okulu", krs: "karşısı", yni: "yeni" };
   var KNOWN = ("adliye adliyesi hastanesi hastahanesi=hastanesi hastane ilkokulu ortaokulu lisesi okulu üniversitesi yurdu eczanesi merkezi konutları apartmanı sitesi caddesi sokak sokağı bulvarı mahallesi daire karşısı arkası bitişiği üstü " +
     "belediyesi valiliği müdürlüğü emniyet jandarma karakolu postane itfaiye otogar terminal stadyum pazarı çarşısı market mağazası restoran lokantası pastanesi fırını kasabı kuaför kuaförü berber lastik mobilya mermer inşaat elektrik " +
-    "petrol galeri servisi sanayi fabrika camii kursu kreş anaokulu kütüphane öğretmenevi misafirhane otel düğün salonu durağı etap blok").split(" ").concat(CFG.quarters.join(" ").split(" ")).map(function (x) { var p = x.split("="); return { k: fold(p[0]), v: p[1] || p[0], alias: !!p[1] }; });
+    "petrol galeri servisi sanayi fabrika camii kursu kreş anaokulu kütüphane öğretmenevi misafirhane otel düğün salonu durağı etap blok").split(" ").map(function (x) { var p = x.split("="); return { k: fold(p[0]), v: p[1] || p[0], alias: !!p[1] }; })
+    .concat(CFG.quarters.join(" ").split(" ").filter(function (x) { return x.length > 5; }).map(function (x) { return { k: fold(x), v: x }; }));   // kısa mahalle adları kişi adına benzer: "Kemal" -> "Cemal" olmasın
   var ORDER = { birinci: 1, ikinci: 2, ucuncu: 3, dorduncu: 4, besinci: 5, altinci: 6, yedinci: 7, sekizinci: 8, dokuzuncu: 9, onuncu: 10 };
   // Yalnız genel kelimeleri ve mahalle adlarını düzeltir; işletme ve kişi adlarına dokunmaz
   function correct(raw) {
@@ -510,7 +511,7 @@
   function once(a) {
     return look(a).then(function (r) {
       if (r.st === "none" && a.road && !r.why) r.why = "Bu sokak Yandex'te bulunamadı.";
-      return r.st === "none" || r.weak ? relax(a).then(function (x) { return score(x) > score(r) ? x : r; }) : r;
+      return r.st === "none" || r.weak ? relax(a).then(function (x) { if (!(score(x) > score(r))) return r; if (r.only && x.st === "ask") x.list = x.list.slice(0, 9).concat(r.only); return x; }) : r;
     }).then(function (r) { if (r.st === "found" && a.beside && !a.no) { r.st = "near"; r.how = "Tarifteki yer: " + r.title; } return r; });
   }
   // Adresin farklı okunuşlarını sırayla dener; ilk kesin sonuçta durur
@@ -555,12 +556,23 @@
           if (p.strong.length) return ask(p.strong, "Aynı adda birden fazla yer var");
           return p.weak.length ? loose(p.weak) : { st: "none" };
         }
+        // İşletme yazılan caddenin üstündeyse caddenin ortası değil işletmenin kendisi kullanılır
+        var on = p.strong.filter(function (c) { return c.biz && c.street && sameRoad(a, c.street) >= 0.85; });
+        if (on.length === 1 && on[0].s >= 0.88) return resolve(on[0]).then(function (r) { return r && inside(r.ll) ? one(r, false, "Sokak ve işletme adı tuttu") : ask(on.concat(rl), "Emin olamadım, seç"); });
+        if (on.length) return ask(on, "Bu caddede birden fazla var");
         if (p.strong.length === 1 && p.strong[0].s >= 0.88 && rl.length === 1 && !road.doubt) {
           return resolve(p.strong[0]).then(function (r) {        // sokak ile işletme aynı yerdeyse işletmenin noktası daha kesin
             return r && inside(r.ll) && hav(r.ll, rl[0].ll) < 700 ? one(r, false, "Sokak ve işletme adı tuttu") : r && inside(r.ll) ? ask([rl[0], r], "Sokak ve işletme farklı yerlerde") : one(rl[0]);
           });
         }
-        if (rl.length === 1 && !road.doubt) return one(rl[0]);
+        if (rl.length === 1 && !road.doubt) {
+          if (a.no) return one(rl[0]);
+          // İşletme o caddede yok, bina no da yazmıyor: caddenin rastgele bir noktasına kendiliğinden gönderme
+          var only = Object.assign({}, rl[0], { sub: "Yalnız cadde biliniyor, kapısını müşteriye sor", how: "" });
+          var q = ask(p.strong.concat(only), p.strong.length ? "\"" + name + "\" bu caddede bulunamadı, başka yerdekiler" : "\"" + name + "\" bulunamadı");
+          if (!p.strong.length) { q.weak = true; q.only = only; }
+          return q;
+        }
         return ask(rl.concat(p.strong), road.why || "Aynı adda birden fazla yer var");
       });
     });
@@ -585,7 +597,7 @@
     if (running || !queue.length) return;
     var wait = stopUntil - Date.now(); if (wait > 0) { setTimeout(pump, wait + 50); return; }
     running = true; var it = queue.shift();
-    find(it[1], it[2]).then(function (r) { put(it[0], r); }, function (e) {
+    search(it[1], it[2]).then(function (r) { put(it[0], r); }, function (e) {
       if (e.kind === "limit") stopUntil = Date.now() + 300000;
       put(it[0], { st: "err", kind: e.kind || "net" });
       if (!e.kind) try { console.error("[Adres]", e); } catch (x) {}
@@ -594,7 +606,17 @@
   // Kendi teslimatlarından öğrenir: müşterinin gönderdiği konum ve kuryenin teslim ettiği nokta. Yandex sonucu yazılmaz.
   var LEARN = "kv_address_learn_v1", seen = {}, known = {};
   try { known = JSON.parse(localStorage.getItem(LEARN) || "{}") || {}; } catch (e) {}
-  function doorKey(text) { return plain(detail(text)).replace(/ /g, ""); }   // aynı binanın farklı daireleri aynı kayıt
+  function oldKey(text) { return plain(detail(text)).replace(/ /g, ""); }
+  // Aynı kapının farklı yazılışları aynı anahtara düşsün: "790. Sokak No:3" = "790 sk 3"
+  var CANON = { mahallesi: "mah", mahalle: "mah", mh: "mah", caddesi: "cad", cadde: "cad", cd: "cad", sokagi: "sk", sokak: "sk", sok: "sk", bulvari: "bul", bulvar: "bul", bulv: "bul", blv: "bul", apartmani: "apt", apartman: "apt", no: "", numara: "", bina: "", kapi: "", merkez: "", nolu: "" };
+  function keyWords(text) {
+    var city = plain(CFG.city);
+    return plain(detail(correct(noPhone(text)))).replace(/(\d)([a-z])/g, "$1 $2").replace(/([a-z])(\d)/g, "$1 $2").split(" ").map(function (w) { return w === city ? "" : CANON[w] != null ? CANON[w] : w; }).filter(Boolean);
+  }
+  function doorKey(text) { return keyWords(text).join("_").slice(0, 120); }
+  // "Migros" gibi birden çok yeri olabilecek kısa adlar kendiliğinden kullanılmaz, önerilir
+  function noPhone(s) { return String(s || "").replace(/(?:\+?90|0)?[\s\-(]*5\d{2}[\s\-)]*\d{3}[\s\-]*\d{2}[\s\-]*\d{2}/g, " ").replace(/\d{7,}/g, " ").replace(/\s+/g, " ").trim(); }   // adrese yazılmış telefon ortak kayda gitmez
+  function vague(text) { var w = keyWords(text); return !/\d/.test(w.join("")) && w.length < 3; }   // aynı binanın farklı daireleri aynı kayıt
   function learn(text, ll, strong) {
     var k = doorKey(text); if (k.length < 6 || !inside(ll) || hav(CFG.shop, ll) < 120) return;
     var o = known[k], now = Date.now();
@@ -606,25 +628,71 @@
     try { localStorage.setItem(LEARN, JSON.stringify(known)); } catch (e) {}
   }
   function recall(text) {
-    var k = doorKey(text), o = known[k];
+    var k = doorKey(text), o = known[k] || known[oldKey(text)];
     if (!o && k.length > 9) {                                   // "taksimtoki1etapk63" ile bir harf farklı yazım; sayılar aynı olmalı
       var num = numbers(k).join();
       Object.keys(known).some(function (x) { if (Math.abs(x.length - k.length) < 3 && numbers(x).join() === num && 1 - lev(x, k) / Math.max(x.length, k.length) >= 0.92) { o = known[x]; return true; } return false; });
     }
     return o && inside(o.ll) ? o : null;
   }
+  // Kuryelerin ortak kayıtları (Firebase places/)
+  var waitPlace = {}, placeSeq = 0;
+  window.kvPlaceResult = function (id, json) { var w = waitPlace[id]; if (!w) return; delete waitPlace[id]; try { w(JSON.parse(json) || []); } catch (e) { w([]); } };
+  function shared(text) {
+    var k = doorKey(text);
+    if (k.length < 6 || !window.Android || typeof Android.placeGet !== "function") return Promise.resolve([]);
+    return new Promise(function (ok) {
+      var id = "p" + (++placeSeq); waitPlace[id] = ok;
+      setTimeout(function () { if (waitPlace[id]) { delete waitPlace[id]; ok([]); } }, 4000);
+      Android.placeGet(id, k);
+    }).then(function (l) { return l.map(function (e) { e.ll = [Number(e.lng), Number(e.lat)]; return e; }).filter(function (e) { return inside(e.ll); }); });
+  }
+  // Farklı kuryelerin kayıtlarını yerlerine göre toplar; bir kurye kaç kez teslim etmiş olursa olsun bir sayılır
+  function judge(list) {
+    var g = [];
+    list.sort(function (a, b) { return b.n - a.n; }).forEach(function (e) {
+      var c = g.filter(function (x) { return hav(x.ll, e.ll) < 90; })[0];
+      if (c) c.who.push(e); else g.push({ ll: e.ll, who: [e] });
+    });
+    g.sort(function (a, b) { return b.who.length - a.who.length || b.who[0].t - a.who[0].t; });
+    var mine = g.filter(function (c) { return c.who.some(function (e) { return e.me && (e.fix || e.n >= 2); }); })[0];
+    var sure = g[0] && g[0].who.length >= 2 && !(g[1] && g[1].who.length >= g[0].who.length) ? g[0] : null;
+    return { groups: g, sure: sure || mine || null, mine: !sure && !!mine };
+  }
+  function whoText(c) { return c.who.length > 1 ? c.who.length + " kurye burada teslim etti" : (c.who[0].me ? "Sen" : c.who[0].by) + (c.who[0].me ? " burada teslim ettin" : " burada teslim etti"); }
+  // Önce ortak kayıt, sonra Yandex; ikisi uyuşmazsa sorulur
+  function search(text, customer) {
+    return shared(text).then(function (l) {
+      var j = judge(l);
+      if (j.sure && !vague(text)) return { st: "known", ll: j.sure.ll, title: "", how: whoText(j.sure) };
+      var opts = j.groups.slice(0, 4).map(function (c) { return { title: whoText(c), sub: "", ll: c.ll, past: true, fix: c.who.some(function (e) { return e.fix; }) }; });
+      return find(text, customer).then(function (r) {
+        if (!opts.length) return r;
+        if (r.ll) {
+          if (opts.some(function (o) { return hav(o.ll, r.ll) < 120; }) || !opts.some(function (o) { return o.fix; }) && r.st === "found") return r;
+          return ask(opts.concat({ title: r.title || "Yandex'in bulduğu yer", sub: "", how: r.how, ll: r.ll, past: true }), "Kuryenin teslim ettiği yer farklı");
+        }
+        return ask(opts.concat(r.list || []), r.why || "Kuryelerin teslim ettiği yer");
+      });
+    });
+  }
   function delivered(o) {                                       // teslim kaydırıcısı tamamlandı: telefon kapıdaysa yeri öğren
     var h = o && window.KVMap && KVMap.here && KVMap.here(); if (!h || h.speed > 2.5 || Date.now() - h.at > 30000) return;
     var c = hasCoord(o) ? String(o.coordinate).split("|").map(Number) : null;
     if (c && hav([c[1], c[0]], h.ll) > 400) return;             // siparişin yerinden uzakta teslim basılmış
-    learn(o.address, h.ll, false);
+    var k = keyOf(o), r = res[k], set = pins[k] ? pins[k].ll : r && r.how === "Sen seçtin" ? r.ll : null;
+    var fix = !!set && hav(set, h.ll) < 150;                    // yeri kendisi düzeltip orada teslim etti: tek sefer yeter
+    learn(o.address, h.ll, fix);
+    var dk = doorKey(o.address);
+    if (window.Android && typeof Android.placeSave === "function" && dk.length >= 6 && hav(CFG.shop, h.ll) >= 120 && inside(h.ll))
+      Android.placeSave(JSON.stringify({ key: dk, a: detail(noPhone(o.address)).slice(0, 160), lat: +h.ll[1].toFixed(6), lng: +h.ll[0].toFixed(6), fix: fix }));
   }
   function current(o) {
     var k = keyOf(o), pin = pins[k], r = res[k];
     if (pin && inside(pin.ll)) return { st: "pin", ll: pin.ll, title: "", how: "Senin işaretlediğin yer" };
     if (r && r.how === "Sen seçtin") return r;
     var m = recall(o.address);
-    if (m && (m.s || m.n >= 2)) return { st: "known", ll: m.ll, title: "", how: "Önceki siparişlerden biliniyor" };
+    if (m && (m.s || m.n >= 2) && !vague(o.address)) return { st: "known", ll: m.ll, title: "", how: "Önceki siparişlerden biliniyor" };
     if (m && r && (r.st === "none" || r.st === "ask" && !(r.list[0] && r.list[0].past))) {   // bir kez teslim edilmiş: seçenek olarak öner
       r = res[k] = ask([{ title: "Geçen sefer teslim edilen yer", sub: "", ll: m.ll, past: true }].concat(r.list || []), r.why || "Adresten tam bulunamadı"); r.at = Date.now();
     }
@@ -660,7 +728,7 @@
   // Karttaki satır
   function row(o) {
     if (!o._loc) return "";
-    var t = { idle: ["Bu siparişte konum yok", "Konumu bul"], busy: ["Konum adresten aranıyor", ""], found: ["Konum adresten bulundu", "Değiştir"], pin: ["Senin işaretlediğin yer", "Değiştir"], known: ["Önceki siparişlerden biliniyor", "Değiştir"],
+    var t = { idle: ["Bu siparişte konum yok", "Konumu bul"], busy: ["Konum adresten aranıyor", ""], found: ["Konum adresten bulundu", "Değiştir"], pin: ["Senin işaretlediğin yer", "Değiştir"], known: [o._locHow || "Önceki siparişlerden biliniyor", "Değiştir"],
       near: ["Yaklaşık konum. " + (o._locHow || ""), "Değiştir"], ask: [o._locN + " olası yer var", "Birini seç"], none: ["Adresten konum bulunamadı", "Elle bul"],
       err: [o._locErr === "key" ? "Yandex anahtarı çalışmıyor" : o._locErr === "limit" ? "Günlük arama sınırı doldu" : "Konum aranamadı, internet yok", "Elle bul"] }[o._loc];
     return '<div class="kv-loc kv-loc-' + o._loc + '"><span>' + esc(t[0]) + "</span>" + (t[1] ? '<button type="button" data-loc="' + esc(o.id) + '">' + t[1] + "</button>" : "") + "</div>";
@@ -745,6 +813,41 @@
     document.body.appendChild(el); paint();
   }
 
+  // ------------------------------------------------------------------ Ayarlar > Öğrenilen yerler (yönetici)
+  var places = null;
+  window.kvPlaceList = function (json) { if (!sheet || !sheet.places) return; places = json == null ? null : JSON.parse(json).sort(function (a, b) { return b.t - a.t; }); sheet.places(); };
+  function openPlaces() {
+    close(); places = undefined;
+    if (!window.Android || typeof Android.placeList !== "function") return msg("Bunun için yeni APK gerekiyor.");
+    var el = document.createElement("div"); el.id = "addressSheet"; el.className = "courier-backdrop";
+    el.innerHTML = '<section class="courier-sheet" role="dialog" aria-modal="true" aria-label="Öğrenilen yerler"><div class="courier-head"><div><h2>Öğrenilen yerler</h2><p>Kuryelerin teslim ettiği yerler. Yanlış olanı sil, kimse görmez.</p></div>' +
+      '<button type="button" class="courier-close" aria-label="Kapat">✕</button></div><input class="kv-loc-q" id="kvLocP" autocomplete="off" placeholder="Adres ya da kurye ara" aria-label="Ara"><div class="courier-list"></div><div class="kv-loc-more" style="display:none"><button type="button" data-all="1"></button></div></section>';
+    var input = el.querySelector("input"), box = el.querySelector(".courier-list"), more = el.querySelector(".kv-loc-more"), shown = [], armed = false;
+    function draw() {
+      if (sheet && sheet.el !== el) return;
+      armed = false;
+      if (!places) { box.innerHTML = '<p class="courier-empty">' + (places === null ? "Okunamadı. Yeni Firebase kurallarının yayında olduğunu kontrol et." : "Yükleniyor...") + "</p>"; more.style.display = "none"; return; }
+      var v = plain(input.value);
+      shown = places.filter(function (e) { return !v || plain(e.a + " " + e.by).indexOf(v) >= 0; });
+      box.innerHTML = shown.slice(0, 100).map(function (e, i) {
+        return '<div class="courier-admin"><span class="courier-copy"><b>' + esc(e.a) + "</b><small>" + esc(e.by) + ", " + e.n + " teslim" + (e.fix ? ", yeri düzeltti" : "") + ", " + new Date(e.t).toLocaleDateString("tr-TR") +
+          ' <a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=' + Number(e.lat) + "," + Number(e.lng) + '">haritada gör</a></small></span><button type="button" data-del="' + i + '">Sil</button></div>';
+      }).join("") || '<p class="courier-empty">' + (v ? "Bulunamadı." : "Henüz kayıt yok. Kuryeler teslim ettikçe burada birikir.") + "</p>";
+      var by = shown[0] && shown[0].by, same = v && shown.length > 1 && shown.every(function (e) { return e.by === by; });
+      more.style.display = same ? "" : "none"; if (same) more.querySelector("button").textContent = by + ": " + shown.length + " kaydın hepsini sil";
+    }
+    function drop(list) { Android.placeRemove(JSON.stringify(list.map(function (e) { return [e.key, e.uid]; }))); places = places.filter(function (e) { return list.indexOf(e) < 0; }); draw(); }
+    sheet = { el: el, key: "", list: null, input: input, places: draw };
+    input.addEventListener("input", draw);
+    el.addEventListener("click", function (e) {
+      if (e.target === el || e.target.closest(".courier-close")) return close();
+      var d = e.target.closest("[data-del]"), all = e.target.closest("[data-all]");
+      if (d) drop([shown[+d.getAttribute("data-del")]]);
+      if (all) { if (!armed) { armed = true; all.textContent = "Emin misin? Silmek için tekrar bas"; } else drop(shown.slice()); }
+    });
+    document.body.appendChild(el); draw(); Android.placeList();
+  }
+
   // ------------------------------------------------------------------ Ayarlar > Adres dene (yönetici): siparişsiz deneme
   function openTest() {
     close(); budget = 99; memo = {};
@@ -778,5 +881,5 @@
   }
 
   window.KVAddress = {
-    test: openTest, delivered: delivered, correct: correct, fill: fill, row: row, open: openSheet, close: close, parse: parse, config: CFG, _find: find };
+    test: openTest, places: openPlaces, _key: doorKey, _judge: judge, _search: search, delivered: delivered, correct: correct, fill: fill, row: row, open: openSheet, close: close, parse: parse, config: CFG, _find: find };
 })();
