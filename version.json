@@ -1,39 +1,39 @@
 {
-  "version": "9.9.31",
-  "versionCode": 41,
+  "version": "9.9.33",
+  "versionCode": 43,
   "forceUpdate": true,
   "apk": {
     "version": "1.1",
-    "versionCode": 6,
+    "versionCode": 7,
     "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/base.apk",
-    "sha256": "b03fbdf5fd2f5757e4af885fe5f82f5a47ad54d7a5c206329888471708a976db",
+    "sha256": "3ffcb53cb2d105a1c8bd9592a545d2eb809278134b7abadc6fb382d8dd452596",
     "force": true
   },
   "files": [
     {
       "name": "index.html",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/index.html",
-      "sha256": "633e089e6200e67e0959796e48b1eaad19d7c3c505893eafffc6f08b468cc6dc"
+      "sha256": "b4ecc75fe0d01b3912f82745715f96635caa084f42a8d5a61fa62593624375ec"
     },
     {
       "name": "app.js",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/app.js",
-      "sha256": "be4e193ab614ea0cfcaf470f4e5f3240ef6be21b9ae64eaeadd46b2fb11413cc"
+      "sha256": "0317ca0c4723e359cded83922deb76863a9ed791628ccdb6d8275ccd78c88be9"
     },
     {
       "name": "style.css",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/style.css",
-      "sha256": "f02b7603263039a08b4d45b526efe67910e47355625d0e449c8a8fcaa04f8295"
+      "sha256": "b83d450d5a215ca9ffa2891bcb6ae6a6b0b09ab4e068ba372c51f0acdd327359"
     },
     {
       "name": "map.js",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/map.js",
-      "sha256": "89bb03a263f3fc7d8005a55131bdd75808dbee325ec9dc4f24c2b9340fa090e3"
+      "sha256": "1670bccb7b1b7896d54ece8e8f64977188ead017dd27e213fb1e845df33f4589"
     },
     {
       "name": "map.css",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/map.css",
-      "sha256": "669db89fc4edae759e774fc9a13f6da2299e292b1b1f09a019b8ffbbf678839d"
+      "sha256": "6f273ea92346b7d3010698820db8d3d8679b795ec152726598dd63426ded5d4b"
     },
     {
       "name": "editor/lucide.min.js",
@@ -118,7 +118,12 @@
     {
       "name": "editor/AddressFinder.js",
       "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/AddressFinder.js",
-      "sha256": "3cd44e5f1fc3cbf8a87d9ccc7940583df5621e0b434b2c019d220fd80dda36ba"
+      "sha256": "a530a88c41f98acbc80dbd026b77505351f47976a47cf7e25fd3fefc99125070"
+    },
+    {
+      "name": "editor/Diagnostics.js",
+      "url": "https://raw.githubusercontent.com/swindmods/adsyormdbys/main/editor/Diagnostics.js",
+      "sha256": "4cdedfc27735a318cf8ea4440d910996063a39da0ca94cef3e0e3115353d5746"
     }
   ]
 }
