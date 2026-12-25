@@ -118,12 +118,6 @@
 .kv-map-root.kv-dark .kv-map-hint, .kv-map-root.kv-dark .kv-map-msg { background: rgba(238,241,248,.94); color: #151c2c; }
 
 
-/* Yandex atıf alanı genel boyut ve şeffaflık */
-.kv-map-canvas .ymaps3--map-copyrights {
-    transform: scale(0);
-    transform-origin: top left;
-    opacity: 0 !important;
-}
 /* Hareket halinde: Google Maps tarzı yön oku */
 .kv-me-nav { position: absolute; left: 50%; top: 50%; width: 0; height: 0; z-index: 4; opacity: 0; transition: opacity .25s; }
 .kv-me-disk { position: absolute; left: -33px; top: -33px; width: 66px; height: 66px; border-radius: 50%; background: var(--kv-disk, rgba(255,255,255,.88)); box-shadow: 0 1px 8px rgba(0,0,0,.22); }
@@ -172,3 +166,22 @@ button.kv-li-no { width: 100%; border: 0; font: inherit; text-align: left; color
 
 /* harita iğneleri durak listesinin üstüne çıkıp dokunmayı kapmasın */
 .kv-map-canvas { isolation: isolate; }
+
+/* harita panelin üstünde bittiği için köşelerden görünen zemin */
+.kv-map-root { background: #f1f3f4; }
+.kv-map-root.kv-dark { background: #1f2733; }
+
+/* Google tarzı: Ortala ve başka yollar */
+.kv-go { position: absolute; left: 12px; bottom: calc(var(--kv-dock, 150px) + 16px); z-index: 3; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 20px 0 16px; border: 0; border-radius: 999px; background: var(--kv-blue); color: var(--kv-on, #fff); font: inherit; font-size: 15px; font-weight: 700; box-shadow: 0 2px 10px rgba(0,0,0,.3); transition: bottom .22s ease, transform .12s; -webkit-tap-highlight-color: transparent; }
+.kv-go[hidden], .kv-picking .kv-go { display: none; }
+.kv-go:active { transform: scale(.95); }
+.kv-alt { transform: translate(-50%, calc(-100% - 9px)); padding: 6px 11px; border-radius: 12px; background: var(--kv-bg, #fff); color: var(--kv-ink, #151c2c); text-align: center; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.32); position: relative; }
+.kv-alt::after { content: ""; position: absolute; left: 50%; bottom: -6px; margin-left: -6px; border: 6px solid transparent; border-bottom: 0; border-top-color: var(--kv-bg, #fff); }
+.kv-alt b { display: block; font-size: 14px; line-height: 1.2; }
+.kv-alt small { display: block; font-size: 11.5px; line-height: 1.25; opacity: .8; }
+.kv-alt.on { background: var(--kv-blue); color: var(--kv-on, #fff); }
+.kv-alt.on::after { border-top-color: var(--kv-blue); }
+.kv-nav .kv-alt.on { display: none; }
+.kv-next { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.kv-next span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kv-next button { appearance: none; flex: none; min-height: 34px; padding: 0 13px; border: 1px solid var(--kv-line); border-radius: 999px; background: transparent; color: var(--kv-blue); font: inherit; font-size: 13px; font-weight: 700; }

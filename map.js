@@ -1,10 +1,10 @@
 /* =====================================================================
  * KURYE HARİTASI  (Süreçte ↔ Tamamlanan arasındaki sayfa)
- *  - Yandex Maps JS API v3 (vektör harita, eğim + dönüş) — Java tarafına kütüphane eklemek gerekmez
+ *  - Google Maps JavaScript API (vektör harita, eğim + dönüş) — Java tarafına kütüphane eklemek gerekmez
  *  - Yüksek doğruluklu konum + Kalman filtresi + tahmin (dead-reckoning)
  *    + rotaya yapışma + 60fps yumuşatma  => "yağ gibi" akan konum noktası
  *  - Kuryenin üzerindeki siparişler TOPLAM YOLU EN KISA olacak sırada gezilir, tek rota çizilir
- *  - Rotadan 10 m sapınca otomatik yeniden rota
+ *  - Rotadan çıkınca yeniden rota (günlük bedava hakkı korumak için sayılı)
  *  - Duraklarda müşteri adı + sipariş no, dokununca adres detayı
  *
  *  Ayarlar window.KV_MAP_CONFIG ile değiştirilebilir (stil, rota sunucusu, eşikler).
@@ -13,33 +13,32 @@
   "use strict";
 
   var CFG = {
-    // ===== YANDEX =====
-    // developer.tech.yandex.com → "JavaScript API ve HTTP Geocoder" tipinde anahtar oluşturun ve buraya yazın.
-    // (Native MapKit anahtarı DEĞİL. "HTTP Referer" kısıtını boş bırakın; file:// sayfası referer göndermez.)
-    yandexApiKey: "8df45b4c-7f93-4e5d-bb14-a66556dc6277",
-    apiUrl: "https://api-maps.yandex.ru/v3/",
+    // ===== GOOGLE =====
+    // Anahtar Google Cloud > Credentials altında. Web sitesi kısıtı: https://appassets.androidplatform.net/* ve web adresi.
+    googleKey: "AIzaSyC0XcCpZSb4dYt5wJowwt3WBx5CI0yllZk",
     lang: "tr_TR",           // harita yazıları Türkçe
     // Eski koddaki tüm zoom değerleri MapLibre ölçeğindeydi (512 px dünya). Yandex 256 px dünya kullanır,
     // aynı görüntü için +1 eklenir. Kamera davranışı (17.6, 17.1 ... zoomları) bu sayede birebir korunur.
     zoomOffset: 1,
     // Dönüş yönü ters çıkarsa (harita sağa dönerken sola dönüyorsa) -1 yapın.
-    azimuthSign: -1,
+    azimuthSign: 1,
+    focal: 2.29,              // kamera odak uzaklığı / harita yüksekliği (eğimli bakışta boşluk hesabı)
     libTimeoutMs: 15000,
     debug: false,             // haritanın üstünde küçük teşhis satırı (sorun çözülünce false yapın)
-    // OSRM (halka açık demo). Kendi sunucunuz/Valhalla varsa buradan değiştirin.
-    router: "https://router.project-osrm.org/route/v1/driving/",
-    offRouteMeters: 10,      // rotadan bu kadar sapınca yeniden rota
+    offRouteMeters: 30,      // rotadan bu kadar sapınca yeniden rota
     arriveMeters: 30,        // durağa bu kadar yaklaşınca "vardınız"
     maxAccuracyFix: 60,      // bundan kötü doğruluktaki konumlar (ilk hariç) yok sayılır
-    startCenter: [35.2433, 38.9637], // Türkiye (konum gelene kadar)
-    startZoom: 5.2
+    // Harita yalnız Erzincan ili ve ilçelerinde gezer (Kemaliye, İliç, Refahiye, Tercan, Çayırlı, Otlukbeli, Kemah, Üzümlü). null: sınırsız
+    bounds: { south: 38.95, west: 38.15, north: 40.2, east: 40.85 },
+    startCenter: [39.4915, 39.7534], // Erzincan merkez (konum gelene kadar)
+    startZoom: 11.5
   };
   if (window.KV_MAP_CONFIG) for (var ck in window.KV_MAP_CONFIG) CFG[ck] = window.KV_MAP_CONFIG[ck];
 
   var PAGE_INDEX = 2;
   var ym = null, map = null, root = null, ui = {};
   var mapReady = false, started = false, visible = false, rafId = 0;
-  var mode = "heading";           // free | follow | heading
+  var mode = "follow";            // free | follow | heading  (Google: açılışta kuzey yukarı, sipariş üstüne düşünce sürüş görünümü kendiliğinden başlar)
   var userZoomUntil = 0;
 
   // ---------------------------------------------------------------- yardımcılar
@@ -94,64 +93,182 @@
   }
 
   // ---------------------------------------------------------------- yükleme
-  // Yandex JS API v3 klasik <script> ile yüklenir (file:// sayfasında dinamik import() kullanmıyoruz).
-  // Yükleyince ymaps3.ready beklenir; sınıflar window.ymaps3 üzerinden alınır.
+  // Google Maps JavaScript API klasik <script> ile yüklenir; hazır olunca callback çağrılır.
   var libPromise = null, libErrors = [];
+  window.gm_authFailure = function () {                        // anahtar reddedilirse Google bunu çağırır
+    libErrors.push("Google anahtarı bu uygulamada kabul edilmedi");
+    if (window.KVDiag) KVDiag.report("harita", "Google harita anahtarı reddedildi (kısıt ya da faturalandırma)");
+    if (root) showFatal("Google haritası açılmadı", "Anahtar kabul edilmedi. Yöneticiye haber ver.");
+  };
   function loadLib() {
-    if (window.ymaps3 && window.ymaps3.YMap) return Promise.resolve(window.ymaps3);
+    if (ym) return Promise.resolve(ym);
     if (libPromise) return libPromise;
-    var key = String(CFG.yandexApiKey || "").trim();
-    if (!key || /BURAYA/i.test(key)) {
-      libErrors.push("Yandex API anahtarı yazılmamış (map.js → CFG.yandexApiKey)");
-      libPromise = Promise.reject(new Error(libErrors[libErrors.length - 1]));
-      libPromise.catch(function () { libPromise = null; });
-      return libPromise;
-    }
-    var lang = String(CFG.lang || "tr_TR");
-    var url = CFG.apiUrl + "?apikey=" + encodeURIComponent(key) + "&lang=" + encodeURIComponent(lang);
-    var pageOrigin = (window.location && window.location.origin) || "origin-bilinmiyor";
-    diag("<b>Yandex API bağlantısı deneniyor…</b><span>Origin: " + esc(pageOrigin)
-      + " | Dil: " + esc(lang) + " | Anahtar: mevcut</span>");
-    console.info("[YandexMap] API isteği başlıyor. origin=" + pageOrigin + " lang=" + lang);
+    diag("<b>Harita yükleniyor…</b>");
     libPromise = new Promise(function (resolve, reject) {
       var done = false, s = document.createElement("script"), timer = 0;
       function fail(msg) {
         if (done) return; done = true; clearTimeout(timer);
         try { s.remove(); } catch (e) {}
-        libErrors.push(msg);
-        console.error("[YandexMap] " + msg + " | origin=" + pageOrigin + " | lang=" + lang);
-        reject(new Error(msg));
+        libErrors.push(msg); console.error("[GoogleMap] " + msg); reject(new Error(msg));
       }
+      window.kvGoogleReady = function () {
+        if (done) return; done = true; clearTimeout(timer);
+        try { resolve(ym = googleEngine()); } catch (e) { reject(e); }
+      };
+      if (window.google && google.maps && google.maps.Map) return window.kvGoogleReady();
       var n = document.querySelector("script[nonce]");
       if (n && (n.nonce || n.getAttribute("nonce"))) s.setAttribute("nonce", n.nonce || n.getAttribute("nonce"));
-      s.async = true;
-      // Cross-origin HTTPS isteğinde yalnızca origin gönderilsin.
-      s.referrerPolicy = "origin";
-      s.src = url;
-      s.onload = function () {
-        if (done) return;
-        if (!window.ymaps3 || !window.ymaps3.ready) {
-          return fail("Script indirildi fakat ymaps3 global oluşmadı. Anahtar/ürün yetkisini kontrol edin.");
-        }
-        window.ymaps3.ready.then(function () {
-          if (done) return; done = true; clearTimeout(timer);
-          console.info("[YandexMap] ymaps3.ready başarılı.");
-          resolve(window.ymaps3);
-        }, function (e) {
-          fail("ymaps3.ready reddedildi: " + (e && e.message || e));
-        });
-      };
-      s.onerror = function () {
-        fail("Yandex JS dosyası yüklenemedi. HTTP kodu WebView logunda KV_WEB_HTTP etiketiyle aranmalı; ağ hataları KV_WEB_NET. Origin="
-          + pageOrigin + " | lang=" + lang);
-      };
-      timer = setTimeout(function () {
-        fail("Yandex JS API zaman aşımı (" + CFG.libTimeoutMs + " ms). Ağ/DNS/TLS veya sunucu yanıtını KV_WEB_NET/KV_WEB_HTTP loglarından kontrol edin.");
-      }, CFG.libTimeoutMs);
+      s.async = true; s.referrerPolicy = "origin";
+      s.src = "https://maps.googleapis.com/maps/api/js?key=" + encodeURIComponent(CFG.googleKey) + "&v=quarterly&language=tr&region=TR&loading=async&callback=kvGoogleReady";
+      s.onerror = function () { fail("Google harita dosyası indirilemedi"); };
+      timer = setTimeout(function () { fail("Google haritası " + CFG.libTimeoutMs / 1000 + " saniyede açılmadı"); }, CFG.libTimeoutMs);
       document.head.appendChild(s);
     });
     libPromise.catch(function () { libPromise = null; });
     return libPromise;
+  }
+
+  // ---------------------------------------------------------------- Google Maps motoru
+  // Google haritasını, aşağıdaki kodun kullandığı küçük arayüze (YMap, YMapFeature, YMapMarker, YMapListener) uyarlar.
+  // center = [lng,lat], azimuth ve tilt radyan. Alt/üst boşluk (setMargin) kamerayı kaydırarak uygulanır.
+  function googleEngine() {
+    var gm = google.maps;
+    function mercX(l) { return (l + 180) / 360; }
+    function mercY(a) { var s = Math.sin(clamp(a, -85, 85) * D2R); return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI); }
+    function invX(x) { return x * 360 - 180; }
+    function invY(y) { return Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) / D2R; }
+
+    function YMap(el, p) {
+      var self = this;
+      this.el = el; this.kids = []; this.lines = []; this.marks = []; this.tw = {}; this.eyo = 0; this.own = 0;
+      this.center = p.location.center.slice(); this.zoom = p.location.zoom; this.azimuth = 0; this.tilt = 0;
+      this.tiltRange = [0, 60 * D2R];
+      this.g = new gm.Map(el, {
+        center: { lat: this.center[1], lng: this.center[0] }, zoom: this.zoom, heading: 0, tilt: 0,
+        renderingType: gm.RenderingType ? gm.RenderingType.VECTOR : "VECTOR",
+        restriction: CFG.bounds ? { latLngBounds: CFG.bounds, strictBounds: false } : null, disableDefaultUI: true, clickableIcons: false, keyboardShortcuts: false, gestureHandling: "greedy", isFractionalZoomEnabled: true,
+        headingInteractionEnabled: true, tiltInteractionEnabled: true, backgroundColor: p.dark ? "#1f2733" : "#f1f3f4", colorScheme: p.dark ? "DARK" : "LIGHT"
+      });
+      // İğneler tek katmanda durur; harita her kıpırdadığında yerleri birlikte güncellenir
+      var O = function () {}; O.prototype = new gm.OverlayView();
+      O.prototype.onAdd = function () { self.pane = this.getPanes().overlayMouseTarget; self.marks.forEach(function (m) { self.pane.appendChild(m.host); }); };
+      O.prototype.draw = function () { self.placeAll(); };
+      O.prototype.onRemove = function () {};
+      this.ov = new O(); this.ov.setMap(this.g);
+      ["center_changed", "zoom_changed", "heading_changed", "tilt_changed"].forEach(function (n) { self.g.addListener(n, function () { self.read(); }); });
+      this.g.addListener("dragstart", function () { self.stop(); self.fire("onActionStart", "drag"); });
+      this.g.addListener("dragend", function () { self.fire("onActionEnd", "drag"); });
+      this.g.addListener("click", function (e) { if (e.latLng) self.fire("onClick", null, { coordinates: [e.latLng.lng(), e.latLng.lat()] }); });
+      el.addEventListener("touchstart", function (e) { if (e.touches.length === 2) { self.stop(); self.pinch = self.zoom; self.fire("onActionStart", "pinchRotate"); } }, { passive: true, capture: true });
+      function up(e) { if (self.pinch != null && e.touches.length < 2) { self.pinch = null; self.fire("onActionEnd", "pinchRotate"); } }
+      el.addEventListener("touchend", up, { passive: true, capture: true }); el.addEventListener("touchcancel", up, { passive: true, capture: true });
+      el.addEventListener("wheel", function () { self.stop(); self.fire("onActionStart", "scrollZoom"); }, { passive: true, capture: true });
+    }
+    YMap.prototype = {
+      fire: function (n, a, b) { this.kids.forEach(function (k) { if (k.ls && k.ls[n]) k.ls[n](a, b); }); },
+      stop: function () { this.tw = {}; if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; },
+      // Ekranda merkezin eyo piksel altındaki yer noktası: dünya koordinatında kayma (eğim dahil)
+      shift: function (z, az, tilt) {
+        var v = this.eyo; if (!v) return [0, 0];
+        var f = CFG.focal * (this.el.clientHeight || 640), g = v * f / (f * Math.cos(tilt) + v * Math.sin(tilt)), w = 256 * Math.pow(2, z);
+        return [-g * Math.sin(az) / w, g * Math.cos(az) / w];
+      },
+      read: function () {                                       // kullanıcının oynattığı kamerayı oku
+        if (this.own) return;
+        var c = this.g.getCenter(), z = this.g.getZoom(); if (!c || z == null) return;
+        this.zoom = z; this.azimuth = (this.g.getHeading() || 0) * D2R; this.tilt = (this.g.getTilt() || 0) * D2R;
+        var s = this.shift(z, this.azimuth, this.tilt);
+        this.center = [invX(mercX(c.lng()) + s[0]), invY(mercY(c.lat()) + s[1])];
+        if (this.pinch != null && Math.abs(z - this.pinch) > 0.05) { this.pinch = z; this.fire("onActionStart", "pinchZoom"); }
+        this.fire("onUpdate");
+      },
+      push: function () {
+        var s = this.shift(this.zoom, this.azimuth, this.tilt);
+        this.own = 1;
+        try {
+          this.g.moveCamera({ center: { lat: invY(mercY(this.center[1]) - s[1]), lng: invX(mercX(this.center[0]) - s[0]) }, zoom: this.zoom, heading: ((this.azimuth / D2R) % 360 + 360) % 360, tilt: this.tilt / D2R });
+        } finally { this.own = 0; }
+        this.fire("onUpdate");
+      },
+      step: function () {
+        var now = performance.now(), live = false, self = this;
+        Object.keys(this.tw).forEach(function (k) {
+          var w = self.tw[k], f = Math.min(1, (now - w.t) / w.d), e = 1 - Math.pow(1 - f, 3);
+          self[k] = k === "center" ? [w.a[0] + (w.b[0] - w.a[0]) * e, w.a[1] + (w.b[1] - w.a[1]) * e] : w.a + (w.b - w.a) * e;
+          if (f >= 1) delete self.tw[k]; else live = true;
+        });
+        this.push(); this.raf = live ? requestAnimationFrame(function () { self.step(); }) : 0;
+      },
+      put: function (k, v, d) {
+        if (d > 30) {
+          if (k === "azimuth") { var a = this.azimuth, df = (v - a) % (2 * Math.PI); v = a + (df > Math.PI ? df - 2 * Math.PI : df < -Math.PI ? df + 2 * Math.PI : df); }
+          this.tw[k] = { a: k === "center" ? this.center.slice() : this[k], b: v, t: performance.now(), d: d };
+        } else { delete this.tw[k]; this[k] = v; }
+      },
+      update: function (o) {
+        var l = o.location, c = o.camera, self = this;
+        if (l) { if (l.center) this.put("center", l.center, l.duration || 0); if (l.zoom != null) this.put("zoom", l.zoom, l.duration || 0); }
+        if (c) { if (c.azimuth != null) this.put("azimuth", c.azimuth, c.duration || 0); if (c.tilt != null) this.put("tilt", c.tilt, c.duration || 0); }
+        if (!l && !c) return;
+        if (!Object.keys(this.tw).length) this.push(); else if (!this.raf) this.raf = requestAnimationFrame(function () { self.step(); });
+      },
+      setMargin: function (m) { this.eyo = (m[0] - m[2]) / 2; },
+      setBehaviors: function (b) { this.g.setOptions({ gestureHandling: b.length ? "greedy" : "none" }); },
+      placeAll: function () { var p = this.ov.getProjection(); if (p) for (var i = 0; i < this.marks.length; i++) this.marks[i].place(p); },
+      addChild: function (k) { k.attach(this); return this; },
+      removeChild: function (k) { k.detach(this); return this; }
+    };
+
+    function YMapMarker(p, host) {
+      this.p = p; this.host = host;
+      host.style.cssText += ";position:absolute;left:0;top:0;will-change:transform";
+      if (!p.onClick) return;
+      // Google dokunuşun "click" olayını bazen yutuyor: kısa ve kıpırtısız dokunuş da tıklama sayılır
+      var d = null, last = 0;
+      function hit(e) { if (Date.now() - last < 500) return; last = Date.now(); p.onClick(e); }
+      host.addEventListener("pointerdown", function (e) { d = { x: e.clientX, y: e.clientY, t: Date.now() }; });
+      host.addEventListener("pointerup", function (e) { if (d && Date.now() - d.t < 600 && Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 14) hit(e); d = null; });
+      host.addEventListener("click", function (e) { e.stopPropagation(); hit(e); });
+    }
+    YMapMarker.prototype = {
+      attach: function (m) { this.m = m; this.host.style.zIndex = this.p.zIndex || 0; m.marks.push(this); if (m.pane) m.pane.appendChild(this.host); this.move(); },
+      detach: function (m) { var i = m.marks.indexOf(this); if (i >= 0) m.marks.splice(i, 1); this.host.remove(); this.m = null; },
+      update: function (o) { if (o.coordinates) { this.p.coordinates = o.coordinates; this.move(); } },
+      move: function () { var p = this.m && this.m.ov.getProjection(); if (p) this.place(p); },
+      place: function (p) {
+        var c = this.p.coordinates, q = p.fromLatLngToDivPixel(new gm.LatLng(c[1], c[0]));
+        if (q) this.host.style.transform = "translate3d(" + q.x.toFixed(1) + "px," + q.y.toFixed(1) + "px,0)";
+      }
+    };
+
+    var zSeq = 1;
+    function YMapFeature(o) { this.geometry = o.geometry; this.style = o.style; this.onClick = o.onClick; this.base = o.base || 100; this.z = zSeq++; this.ln = []; }
+    YMapFeature.prototype = {
+      path: function () { return this.geometry.coordinates.map(function (c) { return { lat: c[1], lng: c[0] }; }); },
+      paint: function () {
+        var self = this, st = this.style.stroke, path = this.path();
+        // Dizide ilk çizgi üstte, ikincisi kenarlık
+        while (this.ln.length > st.length) this.ln.pop().setMap(null);
+        st.forEach(function (s, i) {
+          var o = { path: path, clickable: !!self.onClick, zIndex: self.base - (self.z % 40) + (i ? 0 : 50), strokeColor: s.color, strokeWeight: s.width, strokeOpacity: 1, icons: [] };
+          if (s.dash) {
+            o.strokeOpacity = 0;
+            o.icons = [{ icon: s.dash[0] < 4 ? { path: gm.SymbolPath.CIRCLE, scale: s.width / 2, fillOpacity: 1, fillColor: s.color, strokeOpacity: 0 } : { path: "M 0,-1 0,1", scale: s.width * 0.75, strokeOpacity: 1, strokeColor: s.color, strokeWeight: s.width }, offset: "0", repeat: (s.dash[0] + s.dash[1] + 4) + "px" }];
+          }
+          if (self.ln[i]) self.ln[i].setOptions(o); else { self.ln[i] = new gm.Polyline(o); if (self.onClick) self.ln[i].addListener("click", self.onClick); if (self.m) self.ln[i].setMap(self.m.g); }
+        });
+      },
+      attach: function (m) { this.m = m; this.paint(); },
+      detach: function () { this.ln.forEach(function (l) { l.setMap(null); }); this.ln = []; this.m = null; },
+      update: function (u) {
+        if (u.geometry) this.geometry = u.geometry;
+        if (u.style) { this.style = u.style; return this.paint(); }
+        var p = this.path(); this.ln.forEach(function (l) { l.setPath(p); });
+      }
+    };
+    function YMapListener(o) { this.ls = o; }
+    YMapListener.prototype = { attach: function (m) { m.kids.push(this); }, detach: function (m) { m.kids.splice(m.kids.indexOf(this), 1); } };
+    return { YMap: YMap, YMapFeature: YMapFeature, YMapMarker: YMapMarker, YMapListener: YMapListener };
   }
 
   // ---------------------------------------------------------------- konum durumu
@@ -452,42 +569,52 @@
     renderPanel();
   }
 
-  // ---- Rota servisi: "auto" | "valhalla" | "osrm". Seçilen önce denenir, cevap vermezse öteki devreye girer ----
-  var SVC_KEY = "kv_route_service_v1", svc = "auto", vhBadUntil = 0, routeFails = 0;
-  try { svc = localStorage.getItem(SVC_KEY) || "auto"; } catch (e) {}
-  function either(vh, os) {
-    function v() { return vh().catch(function (e) { vhBadUntil = Date.now() + 300000; throw e; }); }   // otomatikte 5 dakika öteki önce denenir
-    return svc === "osrm" || svc === "auto" && Date.now() < vhBadUntil ? os().catch(v) : v().catch(os);
+  // ---- Google Routes ----
+  // Bedava sınıfta kalmak için: araba rotası, trafik kapalı, tek istekte en fazla 11 durak.
+  var routeFails = 0, DAY_KEY = "kv_google_routes_v1", DAY_MAX = 160, DAY_AUTO = 110;   // telefon başına günlük; AUTO: sapınca yenilemenin durduğu yer
+  function usedToday() {
+    var d = new Date(), k = d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(), v = {};
+    try { v = JSON.parse(localStorage.getItem(DAY_KEY) || "{}"); } catch (e) {}
+    return v.d === k ? v : { d: k, n: 0 };
   }
-  function setService(v) {
-    if (v !== "valhalla" && v !== "osrm") v = "auto";
-    svc = v; vhBadUntil = 0; try { localStorage.setItem(SVC_KEY, v); } catch (e) {}
-    if (window.KVDiag) KVDiag.step("rota servisi: " + v);
-    if (!manual) optimized = false;
-    renderPanel(); if (stops.length) requestRoute("service");
-  }
-
-  // ---- Valhalla: motorlu kısım "motor_scooter", yoldan kapıya "pedestrian" ----
-  var VALHALLA = "https://valhalla1.openstreetmap.de/route?json=";
-  var vhNext = 0, walkCache = {};
-  var SHORTEST = { motor_scooter: { shortest: true } };   // süreye değil mesafeye göre
-  function decode6(str) {
+  function countRoute() { var v = usedToday(); v.n++; try { localStorage.setItem(DAY_KEY, JSON.stringify(v)); } catch (e) {} }
+  function decode5(str) {
     var out = [], i = 0, lat = 0, lng = 0;
     function num() { var r = 0, sh = 0, b; do { b = str.charCodeAt(i++) - 63; r |= (b & 31) << sh; sh += 5; } while (b >= 32); return r & 1 ? ~(r >> 1) : r >> 1; }
-    while (i < str.length) { lat += num(); lng += num(); out.push([lng / 1e6, lat / 1e6]); }
+    while (i < str.length) { lat += num(); lng += num(); out.push([lng / 1e5, lat / 1e5]); }
     return out;
   }
-  // Deneme sunucusu sınırı: saniyede en fazla 1 istek
-  function valhalla(body, api) {
-    var at = Math.max(Date.now(), vhNext); vhNext = at + 1100;
-    return new Promise(function (ok) { setTimeout(ok, at - Date.now()); }).then(function () {
-      var ctl = window.AbortController ? new AbortController() : null;
-      var to = setTimeout(function () { if (ctl) ctl.abort(); }, 4000);
-      return fetch((api ? VALHALLA.replace("/route?", "/" + api + "?") : VALHALLA) + encodeURIComponent(JSON.stringify(body)), ctl ? { signal: ctl.signal } : undefined)
-        .then(function (r) { return r.json(); })
-        .then(function (j) { clearTimeout(to); if (api) { if (!j || !j[api]) throw new Error("valhalla"); return j; }
-          if (!j || !j.trip || !j.trip.legs) throw new Error("valhalla"); return j.trip; });
-    });
+  function wp(p) { return { location: { latLng: { latitude: p[1], longitude: p[0] } } }; }
+  function routePart(pts) {
+    if (usedToday().n >= DAY_MAX) return Promise.reject(new Error("limit"));
+    countRoute();
+    var ctl = window.AbortController ? new AbortController() : null, to = setTimeout(function () { if (ctl) ctl.abort(); }, 12000);
+    var body = { origin: wp(pts[0]), destination: wp(pts[pts.length - 1]), intermediates: pts.slice(1, -1).map(wp), travelMode: "DRIVE", routingPreference: "TRAFFIC_UNAWARE", polylineQuality: "HIGH_QUALITY", languageCode: "tr" };
+    if (pts.length === 2) body.computeAlternativeRoutes = true;    // Google birden fazla yol yalnız tek durakta veriyor
+    return fetch("https://routes.googleapis.com/directions/v2:computeRoutes", {
+      method: "POST", body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined,
+      headers: { "Content-Type": "application/json", "X-Goog-Api-Key": CFG.googleKey, "X-Goog-FieldMask": "routes.distanceMeters,routes.duration,routes.legs.distanceMeters,routes.legs.duration,routes.legs.polyline.encodedPolyline" }
+    }).then(function (r) {
+      return r.json().then(function (j) {
+        clearTimeout(to);
+        if (!r.ok) throw new Error(r.status === 429 ? "limit" : r.status === 403 ? "key" : "HTTP " + r.status);
+        if (!j.routes || !j.routes[0] || !j.routes[0].legs) throw new Error("rota yok");
+        var all = j.routes.map(function (x) { return x.legs.map(function (l) { return { distance: l.distanceMeters || 0, duration: parseFloat(l.duration) || 0, steps: [{ geometry: { coordinates: l.polyline ? decode5(l.polyline.encodedPolyline) : [] } }] }; }); });
+        all[0].alts = pts.length === 2 ? all.slice(1).map(function (x) { return x[0]; }) : [];
+        return all[0];
+      });
+    }, function (e) { clearTimeout(to); throw e; });
+  }
+  function googleRoute(pts) {
+    var legs = [], i = 0, alts = [];
+    function next() {
+      if (i >= pts.length - 1) {
+        return { alts: alts, distance: legs.reduce(function (t, l) { return t + l.distance; }, 0), duration: legs.reduce(function (t, l) { return t + l.duration; }, 0), legs: legs };
+      }
+      var part = pts.slice(i, i + 12); i += 11;
+      return routePart(part).then(function (l) { if (pts.length === 2) alts = l.alts; legs = legs.concat(l); return next(); });
+    }
+    return Promise.resolve().then(next);
   }
   // ---- durak sırası: gerçek yol mesafesine göre toplamı en kısa olan ----
   // d[i][j]: metre; 0 = kurye, 1..n = duraklar. Dönen dizi: ziyaret sırası (1..n)
@@ -531,52 +658,18 @@
     }
     return order;
   }
-  // Tüm noktalar arası yol mesafesi: önce Valhalla, olmazsa OSRM table
-  function distMatrix(pts) {
-    var locs = pts.map(function (p) { return { lat: p[1], lon: p[0] }; });
-    return either(function () { return valhalla({ sources: locs, targets: locs, costing: "motor_scooter", costing_options: SHORTEST, units: "kilometers" }, "sources_to_targets")
-      .then(function (j) {
-        return j.sources_to_targets.map(function (row) { return row.map(function (c) { return c.distance == null ? 1e9 : c.distance * 1000; }); });
-      }); }, function () {
-        var url = CFG.router.replace("/route/", "/table/") + pts.map(function (p) { return p[0].toFixed(6) + "," + p[1].toFixed(6); }).join(";") + "?annotations=distance";
-        var ctl = window.AbortController ? new AbortController() : null;
-        var to = setTimeout(function () { if (ctl) ctl.abort(); }, 8000);
-        return fetch(url, ctl ? { signal: ctl.signal } : undefined).then(function (r) { return r.json(); }).then(function (j) {
-          clearTimeout(to);
-          if (!j || j.code !== "Ok" || !j.distances) throw new Error("table");
-          return j.distances.map(function (row) { return row.map(function (v) { return v == null ? 1e9 : v; }); });
-        });
-      });
-  }
-
-  // Sonucu mevcut kodun beklediği OSRM biçimine çevirir
-  function motorRoute(pts, heading) {
-    var locs = pts.map(function (p) { return { lat: p[1], lon: p[0] }; });
-    if (heading != null) { locs[0].heading = Math.round(heading); locs[0].heading_tolerance = 60; }
-    return valhalla({ locations: locs, costing: "motor_scooter", costing_options: SHORTEST, units: "kilometers" }).then(function (t) {
-      return { code: "Ok", routes: [{ src: "V", distance: t.summary.length * 1000, duration: t.summary.time,
-        legs: t.legs.map(function (l) { return { distance: l.summary.length * 1000, duration: l.summary.time, steps: [{ geometry: { coordinates: decode6(l.shape) } }] }; }) }] };
-    });
-  }
-  // Yolun bittiği noktadan apartmana kesik çizgili yaya yolu
+  // Sıralama için kuş uçuşu mesafe: Google'ın mesafe tablosu her nokta çiftini ayrı ücretlendiriyor
+  function distMatrix(pts) { return Promise.resolve(pts.map(function (a) { return pts.map(function (b) { return hav(a, b); }); })); }
+  // Yolun bittiği noktadan kapıya kesik çizgi
   function addWalks(r) {
     r.walks = [];
     r.legEnd.forEach(function (end, l) {
-      var from = r.coords[end], to = stops[l] && stops[l].ll;
-      if (!from || !to) return;
-      var gap = hav(from, to);
-      if (gap < 8 || gap > 400) return;
-      var key = from.join() + ";" + to.join();
-      r.walks[l] = walkCache[key] || [from, to];
-      if (walkCache[key]) return;
-      valhalla({ locations: [{ lat: from[1], lon: from[0] }, { lat: to[1], lon: to[0] }], costing: "pedestrian", units: "kilometers" }).then(function (t) {
-        if (t.summary.length * 1000 > gap * 4 + 50) return;          // aşırı dolaşıyorsa düz çizgi kalsın
-        walkCache[key] = r.walks[l] = [from].concat(decode6(t.legs[0].shape), [to]);
-        if (route === r) drawRoute(r.idx || 0, null);
-      }).catch(function () {});
+      var from = r.coords[end], to = stops[l] && stops[l].ll; if (!from || !to) return;
+      var gap = hav(from, to); if (gap >= 8 && gap <= 400) r.walks[l] = [from, to];
     });
   }
 
+  var limitedUntil = 0;
   function requestRoute(reason, noBearing, skipOpt) {
     var pos = myPos();
     if (!mapReady || !stops.length) { clearRoute(); return; }
@@ -597,35 +690,20 @@
       });
       return;
     }
-    // Hareket halindeysek başlangıç noktasını GİDİŞ YÖNÜNE göre yola oturt: yoksa OSRM yolun iki yönünden
-    // birini seçip bizi geri döndüren (U-dönüşü) rota çizebiliyor ve yeni rota ancak bir köşede "düzeliyordu".
-    var useBearing = !noBearing && vel > 2 && isFinite(velHd);
-    var url = CFG.router + pts.map(function (p) { return p[0].toFixed(6) + "," + p[1].toFixed(6); }).join(";") + "?overview=false&steps=true&geometries=geojson&continue_straight=false" +
-      (useBearing ? "&bearings=" + Math.round(velHd) + ",60" + new Array(stops.length + 1).join(";") : "");
-    var ctl = window.AbortController ? new AbortController() : null;
-    var to = setTimeout(function () { if (ctl) ctl.abort(); }, 12000);
-    either(function () { return motorRoute(pts, useBearing ? velHd : null); }, function () {
-      return fetch(url, ctl ? { signal: ctl.signal } : undefined).then(function (r) { return r.json(); }).then(function (j) {
-        if (!j || j.code !== "Ok" || !j.routes || !j.routes[0]) throw new Error(j && j.code || "rota yok");
-        return j;
-      });
-    }).then(function (j) {
-      clearTimeout(to);
+    googleRoute(pts).then(function (r) {
       if (seq !== routeSeq) return;
-      if (!j || j.code !== "Ok" || !j.routes || !j.routes[0]) throw new Error(j && j.code || "rota yok");
-      buildRoute(j.routes[0], reason);
+      buildRoute(r, reason);
       routeBackoff = 0; routing = false; offCount = 0; routeFails = 0;
       setHint("");
-    }).catch(function () {
-      clearTimeout(to);
+    }).catch(function (e) {
       if (seq !== routeSeq) return;
       routing = false;
-      if (useBearing) { requestRoute(reason, true, true); return; }            // yönlü istek sonuç vermediyse yönsüz tekrar dene
-      routeBackoff = Math.min(30000, (routeBackoff || 2000) * 2);
-      drawStraight();
-      if (++routeFails === 2 && navigator.onLine !== false && window.KVDiag) KVDiag.report("rota", "Rota servislerinin ikisi de cevap vermedi (seçim: " + svc + ")");
-      setHint("Rota servisine ulaşılamadı, tekrar denenecek");
+      var why = e && e.message; drawStraight();
+      if (++routeFails === 2 && navigator.onLine !== false && window.KVDiag) KVDiag.report("rota", "Google rota vermedi: " + why);
       clearTimeout(routeTimer);
+      if (why === "limit" || why === "key") { limitedUntil = Date.now() + 600000; setHint(why === "limit" ? "Bugünkü rota hakkı doldu, düz çizgi gösteriliyor" : "Google rota anahtarı kabul edilmedi"); return; }
+      routeBackoff = Math.min(60000, (routeBackoff || 4000) * 2);
+      setHint("Rota alınamadı, tekrar denenecek");
       routeTimer = setTimeout(function () { requestRoute("retry"); }, routeBackoff);
     });
   }
@@ -646,18 +724,68 @@
     });
     var cum = [0];
     for (var i = 1; i < coords.length; i++) cum.push(cum[i - 1] + hav(coords[i - 1], coords[i]));
-    route = { coords: coords, cum: cum, legEnd: legEnd, legs: legs, total: r.distance || cum[cum.length - 1], dur: r.duration, prog: 0, idx: 0, src: r.src === "V" ? "Valhalla" : "OSRM" };
+    route = { coords: coords, cum: cum, legEnd: legEnd, legs: legs, total: r.distance || cum[cum.length - 1], dur: r.duration, prog: 0, idx: 0, src: "Google", raw: r };
     addWalks(route);
-    setRouteSrc(r.src || "O");                                  // V = Valhalla, O = OSRM
-    drawRoute(0, null);
-    renderPanel();
-    // Yeni durak seti için tüm rotayı göster (yürüyüş/sürüş sırasında veya sapma yeniden rotasında kamera oynamaz)
-    if (visible && reason !== "offroute" && reason !== "retry" && reason !== "reorder" && reason !== "service" && !(mode !== "free" && vel > 1.5)) fitAll();
+    drawRoute(0, null); drawAlts();
+    renderPanel(); updateGo();
+    // Teslim sürecine sipariş düştü: sürüş görünümü kendiliğinden başlar (kurye haritayı elle gezdiriyorsa dokunma)
+    if (!navOn && reason !== "pick") setMode("heading");
   }
   var userMovedAfterRoute = false;
 
+  // ---- Başka yollar: gri çizgi ya da üstündeki süreye dokununca o yola geçilir ----
+  var altFeats = [], altMks = [];
+  function lineOf(leg) { return leg.steps[0].geometry.coordinates; }
+  function wipeAlts() {
+    altFeats.concat(altMks).forEach(function (x) { try { map.removeChild(x); } catch (e) {} }); altFeats = []; altMks = [];
+  }
+  // İki yolun birbirinden en uzak olduğu nokta: süre etiketi orada okunur
+  function apart(line, others) {
+    var best = line[line.length >> 1], bd = -1, st = Math.max(1, Math.floor(line.length / 40));
+    for (var i = 0; i < line.length; i += st) {
+      var d = Math.min.apply(null, others.map(function (o) { return nearestOnLine(line[i], o, 0).d; })); if (d > bd) { bd = d; best = line[i]; }
+    }
+    return best;
+  }
+  function altStyle() {
+    var dark = effectiveTheme() === "dark", z = mlZoom();
+    return { stroke: [{ color: dark ? "#7C8AA8" : "#A9B6D3", width: lineW(z) }, { color: dark ? "#46536E" : "#7A8AB0", width: lineWC(z) }] };
+  }
+  function drawAlts() {
+    wipeAlts();
+    var r = route && route.raw; if (!mapReady || !r || !r.alts || !r.alts.length) return;
+    var lines = [r.legs[0]].concat(r.alts);
+    lines.forEach(function (leg, i) {
+      var pick = function () { chooseAlt(i - 1); };
+      if (i) { var f = new ym.YMapFeature({ geometry: { type: "LineString", coordinates: lineOf(leg) }, style: altStyle(), base: 45, onClick: pick }); map.addChild(f); altFeats.push(f); }
+      var el = document.createElement("div"), diff = Math.round((leg.duration - r.legs[0].duration) / 60); el.className = "kv-alt" + (i ? "" : " on");
+      el.innerHTML = "<b>" + fmtDur(leg.duration) + "</b><small>" + fmtDist(leg.distance) + (i && diff ? " · " + (diff > 0 ? "+" : "") + diff + " dk" : "") + "</small>";
+      altMks.push(addMarker(el, apart(lineOf(leg), lines.filter(function (x) { return x !== leg; }).map(lineOf)), { z: i ? 900 : 901, passive: !i, onClick: i ? pick : null }));
+    });
+  }
+  function chooseAlt(i) {
+    var r = route && route.raw; if (!r || !r.alts[i] || Date.now() - lastStopTap < 500) return;
+    var old = r.legs[0]; r.legs[0] = r.alts[i]; r.alts[i] = old;
+    r.distance = r.legs.reduce(function (t, l) { return t + l.distance; }, 0); r.duration = r.legs.reduce(function (t, l) { return t + l.duration; }, 0);
+    lastStopTap = Date.now(); snapInfo = null; snappedHd = null; offCount = 0;
+    if (window.KVDiag) KVDiag.step("başka yol seçti");
+    buildRoute(r, "pick");
+  }
+  // Birden çok durakta yalnız sıradaki durağa giden başka yollar istenir (1 istek)
+  var altBusy = false;
+  function askAlts() {
+    var r = route && route.raw, pos = myPos(); if (!r || !pos || !stops[0] || altBusy) return;
+    altBusy = true; renderPanel();
+    routePart([pos, stops[0].ll]).then(function (l) {
+      altBusy = false; if (!route || route.raw !== r) return renderPanel();
+      r.alts = [l[0]].concat(l.alts).filter(function (x) {          // şimdiki yolun aynısını gösterme
+        var li = lineOf(x); return li.length > 1 && nearestOnLine(apart(li, [lineOf(r.legs[0])]), lineOf(r.legs[0]), 0).d > 40;
+      }).slice(0, 2); r.asked = true;
+      drawAlts(); renderPanel(); if (r.alts.length) fitAll(); else toast("Başka uygun yol yok");
+    }, function (e) { altBusy = false; renderPanel(); toast(e && e.message === "limit" ? "Bugünkü rota hakkı doldu" : "Başka yol alınamadı"); });
+  }
   function clearRoute() {
-    route = null; routeSeq++;
+    route = null; routeSeq++; wipeAlts(); navOn = false; if (mode === "heading" && mapReady) setMode("follow"); updateGo();
     setSrc("kv-route", []);
     setRouteSrc("");
     renderPanel();
@@ -682,7 +810,7 @@
   function drawRoute(fromIdx, fromPt) { if (route) setSrc("kv-route", legFeatures(fromIdx, fromPt)); }
   function setRouteSrc(t) { var el = root.querySelector("#kvSrc"); if (el) { el.textContent = t; el.hidden = !t; } }
   function drawStraight() {
-    setRouteSrc("");
+    setRouteSrc(""); wipeAlts();
     var pos = myPos(); if (!pos || !stops.length) return;
     var feats = [], prev = pos;
     stops.forEach(function (s, i) { feats.push({ type: "Feature", properties: { leg: i, dashed: 1 }, geometry: { type: "LineString", coordinates: [prev, s.ll] } }); prev = s.ll; });
@@ -700,7 +828,7 @@
     var pos = myPos();
     if (!pos) return;
     if (mapReady && orders.length && !plannedWithPos) planStops(true);   // ilk konum gelince en yakından sırala
-    if (stops.length && !route && !routing && mapReady && Date.now() - lastRouteAt > 1500) requestRoute("first");
+    if (stops.length && !route && !routing && mapReady && !routeBackoff && Date.now() > limitedUntil && Date.now() - lastRouteAt > 1500) requestRoute("first");
     if (route) {
       var nr = nearestOnLine(pos, route.coords, Math.max(0, route.idx - 3));
       var full = nearestOnLine(pos, route.coords, 0);
@@ -714,10 +842,11 @@
       if (d > thr && !routing && fixInfo.acc <= 40) offCount++; else if (d <= thr) offCount = 0;
       // Rotanın üzerindeyiz ama TERS yöne gidiyoruz (rotadan sapıp aynı yolda geri gidiyorsak mesafe ~0 kalır)
       if (movingHd != null && d <= thr * 2.5 && diff > 120) wrongCount++; else if (movingHd == null || diff < 80) wrongCount = 0;
-      if ((offCount >= 2 || wrongCount >= 3) && Date.now() - lastRouteAt > 2500 && !routing) {      // ROTADAN SAPTI → HEMEN yeniden hesapla
+      if ((offCount >= 4 || wrongCount >= 6) && Date.now() - lastRouteAt > 20000 && !routing && usedToday().n < DAY_AUTO) {      // ROTADAN SAPTI → HEMEN yeniden hesapla
         offCount = 0; wrongCount = 0; snapInfo = null; snappedHd = null;
-        setHint("Yeniden rota hesaplanıyor…");
-        requestRoute("offroute");
+        var on = -1; (route.raw && route.raw.alts || []).forEach(function (x, i) { if (on < 0 && nearestOnLine(pos, lineOf(x), 0).d <= thr) on = i; });
+        if (on >= 0 && wrongCount === 0 && d > thr) chooseAlt(on);     // öteki yola saptı: yeni istek harcamadan ona geç
+        else { setHint("Yeniden rota hesaplanıyor…"); requestRoute("offroute"); }
       } else if (nr.d <= snapR() && diff <= 90) {
         route.idx = nr.i; route.prog = route.cum[nr.i] + hav(route.coords[nr.i], nr.pt);
         snapInfo = { pt: nr.pt, i: nr.i };
@@ -768,14 +897,19 @@
     var a = 1 - Math.exp(-dt / (vel > 1 ? 0.16 : 0.35));
     if (justShown) { disp.lat = tgt.lat; disp.lng = tgt.lng; justShown = false; a = 1; }
     disp.lat += (tgt.lat - disp.lat) * a; disp.lng += (tgt.lng - disp.lng) * a;
-    if (vel > 1.0 || fixInfo.heading != null) disp.hd = lerpAngle(disp.hd, hdTarget, 1 - Math.exp(-dt / 0.28));
+    var still = !(vel > 1.0 || fixInfo.heading != null);
+    if (still && mode === "heading" && route && route.coords.length > 1) {       // dururken yön bilinmiyor: Google gibi rotanın gidiş yönüne bak
+      var ri = Math.min(route.idx, route.coords.length - 2), rj = ri + 1; while (rj < route.coords.length - 1 && hav(route.coords[ri], route.coords[rj]) < 15) rj++;
+      hdTarget = brg(route.coords[ri], route.coords[rj]); still = false;
+    }
+    if (!still) disp.hd = lerpAngle(disp.hd, hdTarget, 1 - Math.exp(-dt / 0.28));
 
     meMarker.update({ coordinates: [disp.lng, disp.lat] });
     var bearing = camBearing();
     meEl.firstChild.style.transform = "rotate(" + (disp.hd - bearing).toFixed(1) + "deg)";
     // Hareket halinde Google tarzı ok; kısa duruşlarda (kırmızı ışık vb.) 5 sn daha kalır
     if (vel > 1.2) lastMoveTs = ts;
-    var moving = lastMoveTs > 0 && ts - lastMoveTs < 5000;
+    var moving = mode === "heading" || lastMoveTs > 0 && ts - lastMoveTs < 5000;
     meEl.classList.toggle("kv-me-moving", moving);
     if (moving) {
       var sq = Math.cos(camPitch() * D2R).toFixed(3);      // harita eğimine göre yere yatır
@@ -799,19 +933,20 @@
       var H = ui.canvas.clientHeight || 600;
       var tgtTop = 0, tgtBot = 0;
       if (mode === "heading") {
-        var tz = vel < 1.5 ? 16.9 : vel < 6 ? 16.6 : vel < 12 ? 16.1 : vel < 20 ? 15.5 : 14.9;
+        var tz = Math.max(vel < 6 ? 17.1 : vel < 12 ? 16.7 : vel < 20 ? 16 : 15.2, closeUp());
         if (Date.now() > userZoomUntil) { camZoom += (tz - camZoom) * (1 - Math.exp(-dt / 1.0)); cam.zoom = camZoom; } else camZoom = mlZoom();
         // Yön: hareket ederken gidiş yönüne YUMUŞAK dön (sağa/sola dönüşte harita akıcı döner)
-        if (vel > 1.5 || fixInfo.heading != null) { cam.bearing = lerpAngleCam(bearing, disp.hd, dt); }
+        if (vel > 1.5 || fixInfo.heading != null || !still) cam.bearing = lerpAngleCam(bearing, disp.hd, dt);
         var cp = camPitch();
         if (vel > 1.5) everMoved = true;
         // Dururken eğimi de değiştirme: ilk hareketten sonra kamera açısı olduğu gibi kalır
-        var pt = 50;   // navigasyon modunda dururken de perspektif
+        var pt = 55;   // navigasyon modunda dururken de perspektif
         cam.pitch = clamp(cp + (pt - cp) * (1 - Math.exp(-dt / 0.6)), 0, 62);
-        var panelH = (ui.panel && !ui.panel.classList.contains("hide")) ? Math.min(ui.panel.offsetHeight || 0, H * 0.45) : 0;
-        tgtTop = Math.max(0, H * 0.36 - panelH * 0.2); tgtBot = panelH * 0.55;
+        var panelH = (ui.panel && !ui.panel.classList.contains("hide")) ? clamp((ui.panel.offsetHeight || 0) - gap, 0, H * 0.45) : 0;
+        tgtTop = H * 0.44; tgtBot = panelH;                  // ok ekranın alt dörtte birinde, önü açık
       } else {   // follow: kuzey yukarı, düz bakış
         cam.pitch = clamp(camPitch() * Math.exp(-dt / 0.35), 0, 62);
+        if (Math.abs(angDiff(0, bearing)) > 0.1) cam.bearing = lerpAngleCam(bearing, 0, dt);
         var zf = mlZoom();
         if (zf < 15.5 && Date.now() > userZoomUntil) cam.zoom = zf + (16.5 - zf) * (1 - Math.exp(-dt / 0.4));
       }
@@ -830,6 +965,21 @@
     }
     updateCompass();
   }
+  // Dönüşe ya da kapıya yaklaşınca yakınlaş (saniyede en çok 2 kez hesaplanır)
+  var closeAt = 0, closeZ = 0;
+  function closeUp() {
+    if (Date.now() - closeAt < 500) return closeZ;
+    closeAt = Date.now(); closeZ = 0;
+    if (!route || !snapInfo && vel > 1.5) return 0;
+    var c = route.coords, i = route.idx, look = Math.max(70, vel * 9), end = route.legEnd[0], left = (route.cum[end] || 0) - route.prog;
+    if (left > 0 && left < 90) return closeZ = 17.8;
+    for (var k = i + 1; k < c.length - 1 && route.cum[k] - route.prog < look; k++) {
+      var a = k; while (a > 0 && hav(c[a], c[k]) < 12) a--;
+      var b = k; while (b < c.length - 1 && hav(c[b], c[k]) < 12) b++;
+      if (Math.abs(angDiff(brg(c[a], c[k]), brg(c[k], c[b]))) > 40) return closeZ = 17.7;
+    }
+    return 0;
+  }
   function lerpAngleCam(cur, target, dt) { return lerpAngle(((cur % 360) + 360) % 360, target, 1 - Math.exp(-dt / 0.35)); }
 
   // ---------------------------------------------------------------- arayüz
@@ -847,6 +997,7 @@
       '  <button type="button" class="kv-fab" id="kvFit" aria-label="Tüm rotayı göster"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg></button>' +
       '  <button type="button" class="kv-fab kv-fab-loc" id="kvLoc" aria-label="Konumum"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="kvLocIcon"></svg></button>' +
       '</div>' +
+      '<button type="button" class="kv-go" id="kvGo" hidden><svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 2.5l7.5 18.5-7.5-4-7.5 4z" fill="currentColor"/></svg><span>Ortala</span></button>' +
       '<div class="kv-panel" id="kvPanel"><button type="button" class="kv-panel-grip" id="kvGrip" aria-label="Durak listesi"></button><div class="kv-panel-body" id="kvPanelBody"></div></div>' +
       '<div class="kv-sheet" id="kvSheet" hidden></div>' +
       '<div class="kv-map-msg" id="kvMsg" hidden></div>';
@@ -858,10 +1009,11 @@
     if (window.ResizeObserver) {
       try { var dro = new ResizeObserver(updateDock); dro.observe(ui.panel); dro.observe(ui.sheet); } catch (e) {}
     }
+    ui.go = root.querySelector("#kvGo"); ui.go.addEventListener("click", function () { setMode(stops.length ? "heading" : "follow"); });
     updateDock();
     ui.chip.addEventListener("click", onChipTap);
     ui.loc.addEventListener("click", function () {
-      if (mode === "free") setMode("heading"); else if (mode === "heading") setMode("follow"); else setMode("heading");
+      setMode(mode === "follow" ? "heading" : "follow");       // 1. dokunuş ortala, 2. dokunuş yöne göre çevir
       if (!disp.ready) toast("Konum bekleniyor…");
     });
     root.querySelector("#kvFit").addEventListener("click", function () { fitAll(); });
@@ -870,7 +1022,7 @@
     initReorder();
     ui.panel.addEventListener("click", function (e) {
       if (Date.now() - droppedAt < 400) return;              // sürükleyip bırakmak dokunma sayılmasın
-      var sv = e.target.closest("[data-svc]"); if (sv) return setService(sv.getAttribute("data-svc"));
+      if (e.target.closest("[data-alts]")) return askAlts();
       if (e.target.closest("[data-auto-order]")) return autoOrder();
       var row = e.target.closest("[data-stop]"); if (!row) return;
       var s = stops[+row.getAttribute("data-stop")]; if (s) focusStop(s);
@@ -933,23 +1085,30 @@
     box.addEventListener("touchmove", function (e) { if (hold && hold.on) { if (e.cancelable) e.preventDefault(); e.stopPropagation(); } }, { passive: false });
     box.addEventListener("contextmenu", function (e) { if (e.target.closest("[data-stop]")) e.preventDefault(); });
   }
+  var gap = 0;
   function updateDock() {
     if (!ui.panel || !root) return;
-    var h = 0;
+    var h = 0, ph = ui.panel.offsetHeight;
+    if (ph && !ui.panel.classList.contains("open") && !ui.panel.classList.contains("hide") && Math.abs(ph - 2 - gap) > 2) { gap = Math.min(180, ph - 2); ui.canvas.style.setProperty("height", "calc(100% - " + gap + "px)", "important"); }
     if (!ui.sheet.hidden) h = ui.sheet.offsetHeight;
     else if (!ui.panel.classList.contains("hide")) h = ui.panel.offsetHeight;
-    root.style.setProperty("--kv-dock", Math.round(h + 14) + "px");
+    root.style.setProperty("--kv-dock", Math.round(h + 14) + "px"); updateGo();
   }
   function setLocIcon() {
-    var svg = ui.loc.querySelector("svg");
-    svg.innerHTML = mode === "heading"
-      ? '<path d="M12 3l7 17-7-4-7 4z" fill="currentColor"/>'
-      : (mode === "follow" ? '<circle cx="12" cy="12" r="3.2" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7"/>' : '<circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7"/>');
+    ui.loc.querySelector("svg").innerHTML = mode === "heading" ? '<path d="M12 3l7 17-7-4-7 4z" fill="currentColor"/>' : '<circle cx="12" cy="12" r="3.2" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7"/>';
     ui.loc.classList.toggle("on", mode !== "free");
+  }
+  // Google'daki mavi düğme: harita elle kaydırılıp ortalama bozulunca "Ortala" çıkar
+  var navOn = false;
+  function updateGo() {
+    if (!ui.go) return;
+    var show = mapReady && disp.ready && mode === "free" && !picking && ui.sheet.hidden;
+    ui.go.hidden = !show;
+    root.classList.toggle("kv-nav", mode === "heading");
   }
   function setMode(m) {
     if (mode === m) return;
-    mode = m; setLocIcon();
+    mode = m; if (m === "heading") navOn = true; setLocIcon(); updateGo();
     if (!map) return;
     if (m !== "free") recenter = true;
     if (m === "heading") { camZoom = mlZoom(); userZoomUntil = 0; }
@@ -1035,7 +1194,7 @@
     setMode("free");
     // Eski davranış: alttan 230 px boşluk bırakıp durağı kalan alanın ortasına getir
     var z = Math.max(mlZoom(), 16.2), W = ui.canvas.clientWidth || 360, H = ui.canvas.clientHeight || 640;
-    camSet({ center: centerFor(s.ll, z, W / 2, (H - 230) / 2), zoom: z, bearing: 0, pitch: 0, duration: 450 });
+    camSet({ center: centerFor(s.ll, z, W / 2, (H - 230 + gap) / 2), zoom: z, bearing: 0, pitch: 0, duration: 450 });
   }
   function openSheet(s) {
     var o = s.o, idx = stops.indexOf(s);
@@ -1061,16 +1220,12 @@
   function closeSheet() { ui.sheet.hidden = true; ui.panel.classList.remove("hide"); updateDock(); }
 
   // ---------------------------------------------------------------- alt panel
-  function svcHtml() {
-    return '<div class="kv-svc"><span>Rota servisi' + (route ? '<small>Şu an ' + route.src + '</small>' : '') + '</span><div role="group" aria-label="Rota servisi">' + [["auto", "Otomatik"], ["valhalla", "Valhalla"], ["osrm", "OSRM"]].map(function (x) {
-      return '<button type="button" data-svc="' + x[0] + '" aria-pressed="' + (svc === x[0]) + '">' + x[1] + '</button>'; }).join("") + '</div></div>';
-  }
   function renderPanel() {
     if (hold) { skipped = true; return; }
     skipped = false; if (!ui.body) return;                            // sürüklerken liste yenilenmesin
     var html = "";
     if (!orders.length) {
-      html = '<div class="kv-empty"><b>Süreçte sipariş yok</b><span>Siparişi teslime aldığında duraklar burada rota ile görünür.</span></div>' + svcHtml();
+      html = '<div class="kv-empty"><b>Süreçte sipariş yok</b><span>Siparişi teslime aldığında duraklar burada rota ile görünür.</span></div>';
       ui.panel.classList.remove("open");
     } else {
       var next = stops[0];
@@ -1078,12 +1233,11 @@
       var eta = route && route.total ? route.dur * (rem / route.total) : null;
       html += '<div class="kv-sum"><div><b>' + stops.length + ' durak</b>' + (noCoord.length ? '<small> · ' + noCoord.length + ' koordinatsız</small>' : '') + '</div>' +
         '<div class="kv-sum-r" id="kvEta">' + (rem != null ? fmtDist(rem) + ' · ' + fmtDur(eta) : (routing ? 'Rota hesaplanıyor…' : '—')) + '</div></div>';
-      if (next) html += '<div class="kv-next">Sıradaki: <b>' + esc(next.o.name || "Müşteri") + '</b> #' + esc(next.o.orderNo || "") + '</div>';
+      if (next) html += '<div class="kv-next"><span>Sıradaki: <b>' + esc(next.o.name || "Müşteri") + '</b> #' + esc(next.o.orderNo || "") + '</span>' + (route && stops.length > 1 && !route.raw.asked ? '<button type="button" data-alts="1"' + (altBusy ? ' disabled' : '') + '>' + (altBusy ? 'Aranıyor…' : 'Başka yollar') + '</button>' : '') + '</div>';
       html += '<div class="kv-list">' + (stops.length > 1 ? '<div class="kv-man"><span>' + (manual ? 'Sırayı sen verdin' : 'Sırayı değiştirmek için basılı tutup kaydır') + '</span>' + (manual ? '<button type="button" data-auto-order="1">Otomatik sıraya dön</button>' : '') + '</div>' : '') + stops.map(function (s, i) {
         var legTxt = route && route.legs[i] ? fmtDist(route.legs[i].dist) + ' · ' + fmtDur(route.legs[i].dur) : fmtDist(s.dist || 0);
         return '<button type="button" class="kv-li" data-stop="' + i + '"><span class="kv-li-n">' + s.idx + '</span><span class="kv-li-t"><b>' + esc(s.o.name || "Müşteri") + '</b><small>#' + esc(s.o.orderNo || "") + ' · ' + esc(s.o.address || "") + '</small></span><span class="kv-li-d">' + legTxt + '</span></button>';
       }).join("") + noCoord.map(function (o) { return '<button type="button" class="kv-li kv-li-no" data-loc="' + esc(o.id) + '"><span class="kv-li-n">–</span><span class="kv-li-t"><b>' + esc(o.name || "Müşteri") + '</b><small>#' + esc(o.orderNo || "") + ' · ' + (o._loc === "ask" ? "birden fazla yer var, seç" : o._loc === "busy" ? "konum aranıyor" : "konum yok, elle bul") + '</small></span></button>'; }).join("") + '</div>';
-      html += svcHtml();
     }
     ui.body.innerHTML = html;
   }
@@ -1102,13 +1256,14 @@
     var pts = stops.map(function (s) { return s.ll; });
     var pos = myPos(); if (pos) pts.push(pos);
     couriers.forEach(function (c) { if (courierMks[c.id]) pts.push([c.lng, c.lat]); });
+    (route && route.raw && route.raw.alts || []).forEach(function (l) { pts = pts.concat(lineOf(l)); });   // başka yollar da ekrana sığsın
     if (!pts.length || !map) return;
     setMode("free");
     if (pts.length === 1) { camSet({ center: pts[0], zoom: 16, duration: 500 }); return; }
     // fitBounds karşılığı (eğim 0, yön 0): sınırları Mercator'da ölçüp zoom + merkez hesaplanır
     var x0 = 2, x1 = -1, y0 = 2, y1 = -1;
     pts.forEach(function (p) { var x = mx(p[0]), y = my(p[1]); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); });
-    var W = ui.canvas.clientWidth || 360, H = ui.canvas.clientHeight || 640, pad = { top: 90, bottom: 190, left: 50, right: 70 };
+    var W = ui.canvas.clientWidth || 360, H = ui.canvas.clientHeight || 640, pad = { top: 110, bottom: 50, left: 55, right: 70 };
     var aw = Math.max(50, W - pad.left - pad.right), ah = Math.max(50, H - pad.top - pad.bottom);
     var zy = Math.min(Math.log(aw / (256 * Math.max(x1 - x0, 1e-9))) / Math.LN2, Math.log(ah / (256 * Math.max(y1 - y0, 1e-9))) / Math.LN2);
     var z = clamp(zy - ZO(), 2, 17);
@@ -1175,8 +1330,7 @@
     if (!map || !mapReady) return "none";
     if (appliedTheme === themeKey()) return "live";
     try {
-      map.update({ theme: th });
-      refreshSchemeLayer(th); // Özel renkler Yandex'in yerleşik temasından bağımsız güncellensin.
+      if (th !== builtTheme) return "restart";               // açık/koyu Google haritasında yalnız kurulurken seçilebiliyor
       appliedTheme = themeKey();
       // Rota çizgilerini yeni temanın kontrastına göre yeniden çiz.
       routeFeats.forEach(function (r) {
@@ -1213,84 +1367,8 @@
   var ZOOM_ACTS = { pinchZoom: 1, scrollZoom: 1, dblClick: 1, magnifier: 1, oneFingerZoom: 1 };
 
 
-  // Açık/koyu harita paletleri: Google Maps ekran görüntülerinden uyarlanmıştır.
-  function schemeCustomization(theme) {
-    var dark = theme === "dark";
-    var c = dark ? {
-      land:"#1F3C5A", minor:"#647AAC", minorEdge:"#213C59",
-      road:"#647AAC", roadEdge:"#213C59", major:"#7187B8",
-      majorEdge:"#213C59", building:"#2A4C6F", buildingEdge:"#1B3148",
-      park:"#133848", parkEdge:"#133848", vegetation:"#16394C",
-      water:"#0E2A47", waterEdge:"#0E2A47", rail:"#404C66",
-      railEdge:"#1B2A3F", roadText:"#D5DCEA", roadHalo:"#1B2A3F",
-      adminText:"#D5DCEA", adminHalo:"#1B2A3F", poiText:"#B7C0D4",
-      greenText:"#7FB5A8"
-    } : {
-      land:"#F5F5F3", minor:"#BFC7D5", minorEdge:"#BFC7D5",
-      road:"#BAC3D3", roadEdge:"#BAC3D3", major:"#AFB9CB",
-      majorEdge:"#9DAEC4", building:"#E8E9ED", buildingEdge:"#DADCE3",
-      park:"#C9F0C6", parkEdge:"#BCE8B9", vegetation:"#DCF3D8",
-      water:"#90DAEE", waterEdge:"#90DAEE", rail:"#C9CED6",
-      railEdge:"#B9C0CA", roadText:"#4D5966", roadHalo:"#FFFFFF",
-      adminText:"#46545E", adminHalo:"#F8F7F7", poiText:"#5F6B75",
-      greenText:"#2E7D55"
-    };
-    if (pal) c = {
-      land: pal.land, minor: pal.minor, minorEdge: pal.edge, road: pal.road, roadEdge: pal.edge, major: pal.major, majorEdge: pal.edge,
-      building: pal.building, buildingEdge: pal.edge, park: pal.park, parkEdge: pal.park, vegetation: pal.park, water: pal.water, waterEdge: pal.water,
-      rail: pal.edge, railEdge: pal.edge, roadText: pal.text, roadHalo: pal.halo, adminText: pal.text, adminHalo: pal.halo, poiText: pal.text, greenText: pal.text
-    };
-    function rule(tags, element, color, opacity) {
-      var st = { color: color };
-      if (opacity !== undefined) st.opacity = opacity;
-      return { tags: { any: tags }, elements: element, stylers: [st] };
-    }
-    return {
-      "render-3d": "off",
-      style: [
-        rule(["land"], "geometry.fill", c.land),
-        rule(["road_5","road_6","road_7","road_minor"], "geometry.fill", c.minor),
-        rule(["road_5","road_6","road_7","road_minor"], "geometry.outline", c.minorEdge, dark ? 0.9 : 0.8),
-        rule(["road_3","road_4"], "geometry.fill", c.road),
-        rule(["road_3","road_4"], "geometry.outline", c.roadEdge, dark ? 0.95 : 0.9),
-        rule(["road_1","road_2"], "geometry.fill", c.major),
-        rule(["road_1","road_2"], "geometry.outline", c.majorEdge, 1),
-        rule(["building"], "geometry.fill", c.building),
-        rule(["building"], "geometry.outline", c.buildingEdge, 0.9),
-        rule(["park"], "geometry.fill", c.park),
-        rule(["park"], "geometry.outline", c.parkEdge, 0.9),
-        rule(["vegetation"], "geometry.fill", c.vegetation),
-        rule(["water"], "geometry.fill", c.water),
-        rule(["water"], "geometry.outline", c.waterEdge, 1),
-        rule(["railway"], "geometry.fill", c.rail),
-        rule(["railway"], "geometry.outline", c.railEdge, 0.9),
-        rule(["road"], "label.text.fill", c.roadText),
-        rule(["road"], "label.text.outline", c.roadHalo, 1),
-        rule(["admin"], "label.text.fill", c.adminText),
-        rule(["admin"], "label.text.outline", c.adminHalo, 1),
-        rule(["park","water","vegetation"], "label.text.fill", c.greenText),
-        rule(["poi"], "label.text.fill", c.poiText),
-        // Google navigasyon görünümü: işletme/durak etiketleri ve kesik yaya yolları gizli
-        { tags: { any: ["poi", "transit_location"] }, elements: "label", stylers: [{ visibility: "off" }] },
-        { tags: { any: ["path"] }, elements: "geometry", stylers: [{ visibility: "off" }] }
-      ]
-    };
-  }
-  var schemeLayer = null;
-  function createSchemeLayer(theme) {
-    return new ym.YMapDefaultSchemeLayer({ customization: schemeCustomization(theme) });
-  }
-  function refreshSchemeLayer(theme) {
-    if (!map || !ym) return;
-    try {
-      if (schemeLayer) map.removeChild(schemeLayer);
-      schemeLayer = createSchemeLayer(theme);
-      map.addChild(schemeLayer);
-    } catch (e) {}
-  }
-
+  var builtTheme = null;
   function initMap() {
-    ym = window.ymaps3;
     // WebGL yoksa (eski/yazılım render) kullanıcıya net mesaj ver
     try {
       var probe = document.createElement("canvas");
@@ -1299,24 +1377,8 @@
 
     var mapTheme = applyTheme();
     appliedTheme = themeKey();
-    var props = {
-      theme: mapTheme,   // "dark" | "light" — koyu uygulama temasında harita da koyu açılır
-      location: { center: CFG.startCenter, zoom: CFG.startZoom + ZO() },
-      camera: { tilt: 0, azimuth: 0 },
-      mode: "vector",        // eğim + dönüş yalnızca vektör modunda çalışır
-      behaviors: BEH_FULL,
-      copyrightsPosition: "top left"        // alt paneli ve düğmeleri kapatmasın
-    };
     try {
-      try { map = new ym.YMap(ui.canvas, props); }
-      catch (e1) { behaviorsOn = BEH_SAFE; props.behaviors = BEH_SAFE; map = new ym.YMap(ui.canvas, props); }
-
-
-schemeLayer = createSchemeLayer(mapTheme);
-      map.addChild(schemeLayer);
-
-
-      map.addChild(new ym.YMapDefaultFeaturesLayer({}));
+      map = new ym.YMap(ui.canvas, { location: { center: CFG.startCenter, zoom: CFG.startZoom + ZO() }, dark: mapTheme === "dark" }); builtTheme = mapTheme;
     } catch (e) { map = null; showFatal("Harita başlatılamadı", String(e && e.message || e)); if (window.KVDiag) KVDiag.report("harita", "Harita başlatılamadı: " + (e && e.message || e), { stack: e && e.stack }); return; }
 
     // Kenarlardan başlayan dokunuş sayfa geçişi içindir: harita o dokunuşu sahiplenmesin
@@ -1341,34 +1403,19 @@ schemeLayer = createSchemeLayer(mapTheme);
     // Kullanıcı hareketleri: sürükle → serbest mod; döndür/eğ → takip; zoom → 25 sn otomatik zoom durur
     map.addChild(new ym.YMapListener({
       layer: "any",
-      onActionStart: function (e) {
-        var t = (typeof e === "string") ? e : (e && (e.type || e.behavior));
-        try { console.info("[KVMap] action " + t + " touches=" + touchN + " mode=" + mode); } catch (x) {}
-        if (t === "drag") {
-          // İki parmakla zoom/döndürme sırasında Yandex "drag" da tetikleyebilir: yalnızca tek parmak sürüklemesi serbest moda geçirir
-          if (touchN >= 2) return;
-          userMovedAfterRoute = true; setMode("free");
-        }
-        else if (t === "pinchRotate" || t === "panTilt") {
-          // Yandex iki parmaklı HER harekette (sadece zoom bile) bu olayları tetikliyor. Hemen takip moduna
-          // geçmek yön modunu (haritanın gidiş yönüne dönmesini) bozuyordu: gerçekten döndürme/eğme olursa onUpdate'te anla.
-          gestStart = { az: camBearing(), pitch: camPitch() };
-        }
-        else if (t === "mouseRotate" || t === "mouseTilt") { if (mode === "heading") setMode("follow"); }
-        else if (ZOOM_ACTS[t]) userZoomUntil = Date.now() + 25000;
+      // Google gibi: kaydırınca takip bırakılır; sürüş görünümünde yakınlaştırmak da bırakır, "Ortala" ile dönülür
+      onActionStart: function (t) {
+        if (t === "drag") { if (touchN < 2) { userMovedAfterRoute = true; setMode("free"); } }
+        else if (t === "pinchRotate") gestStart = { az: camBearing(), pitch: camPitch() };
+        else if (ZOOM_ACTS[t] && mode === "heading") setMode("free");
       },
       onActionEnd: function () { gestStart = null; },
       onUpdate: function () {
         refreshRouteWidths(); updateCompass();
-        // Parmaklar gerçekten haritayı çevirdi/eğdiyse (eşik 6°) takip moduna geç; sadece zoom ise yön modu sürer
-        if (gestStart && mode === "heading") {
-          if (Math.abs(angDiff(gestStart.az, camBearing())) > 6 || Math.abs(camPitch() - gestStart.pitch) > 6) { gestStart = null; setMode("follow"); }
-        }
+        if (gestStart && touchingNow() && mode !== "free" && (Math.abs(angDiff(gestStart.az, camBearing())) > 8 || Math.abs(camPitch() - gestStart.pitch) > 8)) { gestStart = null; setMode("free"); }
       },
       onClick: function (obj, ev) { if (picking) { pickAt(ev && ev.coordinates); return; } if (Date.now() - lastStopTap < 500) return; closeSheet(); ui.panel.classList.remove("open"); }
     }));
-
-    killYandexPromo();
 
     meEl = document.createElement("div"); meEl.className = "kv-me";
     meEl.innerHTML = '<div class="kv-me-cone-wrap"><div class="kv-me-cone"></div></div><div class="kv-me-acc"></div><div class="kv-me-dot"></div>' +
@@ -1389,60 +1436,13 @@ schemeLayer = createSchemeLayer(mapTheme);
         if (!map) return;
         try {
           var ct = map.center;
-          ui.dbg.textContent = "yandex v3 | z" + mlZoom().toFixed(1) + " (y" + map.zoom.toFixed(1) + ") p" + camPitch().toFixed(0) + " b" + camBearing().toFixed(0) +
+          ui.dbg.textContent = "google | z" + mlZoom().toFixed(1) + " (y" + map.zoom.toFixed(1) + ") p" + camPitch().toFixed(0) + " b" + camBearing().toFixed(0) +
             " | ctr " + ct[1].toFixed(4) + "," + ct[0].toFixed(4) + " | ready " + (mapReady ? 1 : 0) + " | mode " + mode + " vis " + (visible ? 1 : 0) +
             " disp " + (disp.ready ? disp.lat.toFixed(4) + "," + disp.lng.toFixed(4) : "-") + " | margin " + marginT + "/" + marginB;
         } catch (x) { ui.dbg.textContent = "dbg: " + x.message; }
       }, 1000);
     }
   }
-  // Yandex'in kendi "Открыть Яндекс Карты" (Yandex Haritalar'da aç) butonu: alttaki "Ara" / "Navigasyon"
-  // düğmelerinin üstüne biniyor ve dokununca WebView'a intent://maps.yandex.ru... adresi yüklenip
-  // "Web sayfası mevcut değil (ERR_UNKNOWN_URL_SCHEME)" hatası çıkıyordu. Butonu kaldırır, o adreslere giden
-  // tıklamaları da engeller. (Yandex logosu/telif yazısı yerinde kalır; Java tarafında ayrıca engellenir.)
-  var PROMO_RE = /Открыть\s+Яндекс|Open\s+(?:in\s+)?Yandex\s*Maps|Yandex\s*Haritalar.{0,12}\s*a[çc]/i;
-  var BAD_HREF = /^\s*(?:intent|yandexmaps|yandexnavi|yandexmaps-?\w*|market):/i;
-  var promoTimer = 0, promoObs = null, promoClickBound = false;
-  function hidePromoNow() {
-    try {
-      var list = document.querySelectorAll("a,button,span,div,p");
-      for (var i = 0; i < list.length; i++) {
-        var el = list[i];
-        if (el.firstElementChild && !(el.tagName === "A" || el.tagName === "BUTTON")) continue;
-        if (el.closest && el.closest("#kvMapRoot .kv-sheet, #kvMapRoot .kv-panel, #kvMapRoot .kv-map-btns, #kvMapRoot .kv-chip")) continue;
-        var tx = el.textContent || "";
-        var bad = tx.length < 60 && PROMO_RE.test(tx);
-        if (!bad && el.tagName === "A") bad = BAD_HREF.test(el.getAttribute("href") || "");
-        if (!bad) continue;
-        var t = el.closest ? (el.closest("a,button,[role='button']") || el) : el;
-        // Aynı yazıyı taşıyan sarmalayıcı kapsayıcıları da gizle (boş beyaz hap kalmasın)
-        for (var up = 0; up < 4 && t.parentElement && t.parentElement !== document.body && t.parentElement !== root && t.parentElement !== ui.canvas; up++) {
-          if ((t.parentElement.textContent || "").trim() === tx.trim()) t = t.parentElement; else break;
-        }
-        t.style.setProperty("display", "none", "important");
-      }
-    } catch (e) {}
-  }
-  function killYandexPromo() {
-    if (!promoClickBound) {
-      promoClickBound = true;
-      document.addEventListener("click", function (e) {
-        try {
-          var a = e.target && e.target.closest && e.target.closest("a[href]");
-          if (a && BAD_HREF.test(a.getAttribute("href") || "")) { e.preventDefault(); e.stopPropagation(); }
-        } catch (x) {}
-      }, true);
-    }
-    hidePromoNow();
-    if (promoObs || !window.MutationObserver) return;
-    promoObs = new MutationObserver(function () {
-      if (promoTimer) return;
-      promoTimer = setTimeout(function () { promoTimer = 0; hidePromoNow(); }, 250);
-    });
-    promoObs.observe(document.body, { childList: true, subtree: true });
-    setTimeout(hidePromoNow, 800); setTimeout(hidePromoNow, 2500);
-  }
-
   // Ekranın ortasında görünen durum/hata kutusu (alt panel tab çubuğunun altında kalabiliyor)
   function diag(html, retry) {
     if (!ui.diag) return;
@@ -1475,7 +1475,7 @@ schemeLayer = createSchemeLayer(mapTheme);
     startGps();
     loadLib().then(function () { initMap(); if (map) renderPanel(); }, function () {
       showFatal("Harita kütüphanesi yüklenemedi", libErrors.join("  |  "));
-      if (window.KVDiag && navigator.onLine !== false) KVDiag.report("harita", "Yandex haritası yüklenemedi: " + (libErrors[libErrors.length - 1] || ""));
+      if (window.KVDiag && navigator.onLine !== false) KVDiag.report("harita", "Google haritası yüklenemedi: " + (libErrors[libErrors.length - 1] || ""));
       started = false;
     });
     if (!rafId) rafId = requestAnimationFrame(frame);
