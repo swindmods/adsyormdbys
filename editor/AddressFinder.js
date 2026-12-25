@@ -86,6 +86,14 @@
     return best;
   }
 
+  // "cumh", "Ata", "kızıl" gibi kısaltılmış mahalle: tek bir mahalle öyle başlıyorsa tam adı
+  function fullQuarter(mah) {
+    var k = plain(mah).replace(/ /g, ""), q = quarter(mah);
+    if (q && !q.rest) return q.name;
+    var l = k.length < 3 ? [] : CFG.quarters.filter(function (x) { return plain(x).replace(/ /g, "").indexOf(k) === 0; });
+    return l.length === 1 ? l[0] : "";
+  }
+
   // ------------------------------------------------------------------ adresi parçala
   var MAH = "(?:mahallesi|mahalle|mah|mh)", ROAD = "(?:caddesi|cadde|cad|cd|sokagi|sokak|sok|sk|bulvari|bulvar|bulv|bul|blv)";
   var LONG = { s: "Sokak", c: "Caddesi", b: "Bulvarı" };
@@ -152,6 +160,7 @@
     if (out.mah) {                                              // "Şok Market Kızılay Mah."
       var qm = quarter(out.mah, true);
       if (qm) { out.mah = qm.name; if (plain(qm.rest).length > 1) rest.unshift(qm.rest); }
+      else out.mah = fullQuarter(out.mah) || out.mah;
     } else if (out.roadName && /\d/.test(out.roadName)) {        // "Kızılay 512. Sokak"
       var qr = quarter(out.roadName, false);
       if (qr && /^\d/.test(qr.rest)) { out.mah = qr.name; out.roadName = qr.rest.replace(/\.$/, ""); out.road = out.roadName + ". " + LONG[out.roadType]; }
@@ -353,6 +362,31 @@
       return resolve(out.list[0]).then(function (c) { if (!c || !inside(c.ll)) return null; return out; });
     });
   }
+  // Yandex ana caddelerde mahalle vermez, aynı numara caddenin başka mahalledeki ucunda çıkabilir.
+  // Bulunan noktanın mahallesi yazılanla tutmuyorsa (120 m çevresi dahil) kendiliğinden kullanma, sor.
+  function sameQuarter(road, a) {
+    var c = road && road.list.length === 1 && !road.doubt ? road.list[0] : null, mah = a.mah && fullQuarter(a.mah);
+    if (!c || !mah || !c.ll || c.districts.length) return Promise.resolve(road);
+    function at(ll) { return geocode({ geocode: ll[0].toFixed(6) + "," + ll[1].toFixed(6), kind: "district", results: 1 }).then(function (l) { return l[0] && l[0].districts || []; }, function (e) { if (e.kind === "net" || e.kind === "budget") return []; throw e; }); }
+    function ok(d) { return d.some(function (x) { return sim(mah, x) >= 0.85; }); }
+    return at(c.ll).then(function (d) {
+      if (!d.length || ok(d)) return road;
+      var x = c.ll[0], y = c.ll[1], dx = 120 / 85580, dy = 120 / 110540;
+      return Promise.all([[x + dx, y], [x - dx, y], [x, y + dy], [x, y - dy]].map(at)).then(function (n) {
+        if (n.some(ok)) return road;                             // iki mahallenin sınırında
+        var other = d[d.length - 1];
+        return geocode({ geocode: [CFG.city, a.road].join(", ") }).catch(function () { return []; }).then(function (l) {
+          var s = l.filter(function (v) { return v.kind === "street" && v.ll && inside(v.ll) && sameRoad(a, v.street || v.title) >= 0.85; })[0];
+          return s ? at(s.ll).then(function (sd) { return ok(sd) ? s : null; }) : null;
+        }).then(function (s) {
+          c.sub = other + " tarafında"; c.how = "";
+          road.list = s ? [Object.assign({}, s, { title: (s.title || a.road) + ", " + mah + " Mah. kısmı", sub: "Kapı no kesin değil, müşteriye sor", near: true, how: "" }), c] : [c];
+          road.doubt = true; road.why = (a.no ? a.no + " numara " : "Bulunan yer ") + other + "'de çıkıyor, adreste " + mah + " yazıyor";
+          return road;
+        });
+      });
+    });
+  }
   function searchPlace(name, a) {
     var core = name.split(/\s+/).filter(function (w) { return !/^(market|marketi|supermarket|magaza|magazasi|sube|subesi)$/.test(plain(w)); }).join(" ") || name;   // "Şok Market" ile "Şok" aynı
     var near = a && (a.road || a.mah && a.mah + " Mah");
@@ -511,7 +545,9 @@
   function once(a) {
     return look(a).then(function (r) {
       if (r.st === "none" && a.road && !r.why) r.why = "Bu sokak Yandex'te bulunamadı.";
-      return r.st === "none" || r.weak ? relax(a).then(function (x) { if (!(score(x) > score(r))) return r; if (r.only && x.st === "ask") x.list = x.list.slice(0, 9).concat(r.only); return x; }) : r;
+      return r.st === "none" || r.weak ? relax(a).then(function (x) {
+        if (x && x.ll && a.road && a.no) x = ask([{ title: x.title, sub: x.how || "", ll: x.ll, past: true }], "Yazılan cadde bulunamadı, tarifteki yer bu olabilir");   // açık adres dururken işletmeye kendiliğinden gitme
+        if (!(score(x) > score(r))) return r; if (r.only && x.st === "ask") x.list = x.list.slice(0, 9).concat(r.only); return x; }) : r;
     }).then(function (r) { if (r.st === "found" && a.beside && !a.no) { r.st = "near"; r.how = "Tarifteki yer: " + r.title; } return r; });
   }
   // Adresin farklı okunuşlarını sırayla dener; ilk kesin sonuçta durur
@@ -539,9 +575,11 @@
     }).then(function (r) { budget = 99; return r; }, function (e) { budget = 99; throw e; });
   }
   function look(a) {
-    return (a.road ? searchRoad(a) : Promise.resolve(null)).then(function (road) {
+    return (a.road ? searchRoad(a).then(function (x) { return sameQuarter(x, a); }) : Promise.resolve(null)).then(function (road) {
       var name = a.place || (!a.road && !a.mah ? a.raw : "");
       if (road && road.list.length === 1 && !road.doubt && !road.list[0].near) return one(road.list[0]);
+      // Açık adres (cadde + kapı no) yazıyorsa yer o adrestir: yanındaki işletme adı ancak tariftir, aramaya karışmaz
+      if (road && a.no && (road.doubt || road.list.length > 1)) return ask(road.list, road.why || "Aynı adda birden fazla yer var");
       if (!name) {
         if (!road) return { st: "none", why: a.mah && !a.road ? "Adreste yalnızca mahalle yazıyor." : "" };
         return road.list.length === 1 && !road.doubt ? one(road.list[0]) : ask(road.list, road.why || "Aynı adda birden fazla yer var");
@@ -560,6 +598,7 @@
         var on = p.strong.filter(function (c) { return c.biz && c.street && sameRoad(a, c.street) >= 0.85; });
         if (on.length === 1 && on[0].s >= 0.88) return resolve(on[0]).then(function (r) { return r && inside(r.ll) ? one(r, false, "Sokak ve işletme adı tuttu") : ask(on.concat(rl), "Emin olamadım, seç"); });
         if (on.length) return ask(on, "Bu caddede birden fazla var");
+        if (a.no) return one(rl[0]);                             // kapı no Yandex'te yok: en yakın bina, başka yerdeki işletme değil
         if (p.strong.length === 1 && p.strong[0].s >= 0.88 && rl.length === 1 && !road.doubt) {
           return resolve(p.strong[0]).then(function (r) {        // sokak ile işletme aynı yerdeyse işletmenin noktası daha kesin
             return r && inside(r.ll) && hav(r.ll, rl[0].ll) < 700 ? one(r, false, "Sokak ve işletme adı tuttu") : r && inside(r.ll) ? ask([rl[0], r], "Sokak ve işletme farklı yerlerde") : one(rl[0]);
