@@ -129,7 +129,7 @@
     }
     if (m) { out.no = m[1] + (m[2] && !/^[dk]$/.test(m[2]) ? "/" + m[2].toUpperCase() : ""); cut(m.index, m.index + m[0].length); }
     // Kat, daire gibi yeri değiştirmeyen ayrıntılar
-    [/\b(?:kat|k)\s*[:.]?\s*-?\d+\b/g, /\b\d+\.?\s*kat\b/g, /\b(?:daire|dai|d|ic kapi no|ic kapi)\s*[:.]?\s*(?:no\s*[:.]?\s*)?\d+\b/g, /\b[a-z0-9]+\s*blok\b/g, /\bblok\s*[:.]?\s*[a-z0-9]+\b/g].forEach(function (x) {
+    [/\b(?:kat|k)\s*[:.]?\s*-?\d+\b(?!\s*[\-\/]\s*\d)/g, /\b\d+\.?\s*kat\b/g, /\b(?:daire|dai|d|ic kapi no|ic kapi)\s*[:.]?\s*(?:no\s*[:.]?\s*)?\d+\b/g, /\b[a-z0-9]+\s*blok\b/g, /\bblok\s*[:.]?\s*[a-z0-9]+\b/g].forEach(function (x) {
       while ((m = x.exec(f))) cut(m.index, m.index + m[0].length);
     });
     // Kalan: işletme / bina adı
@@ -351,7 +351,7 @@
     }).then(function (r) {
       return near && core !== name && !strongIn(r) ? suggest(core).then(function (x) { return r.concat(x); }) : r;
     }).then(function (r) {
-      r.forEach(function (c) { c.s = Math.max(sim(name, c.title, true), sim(core, c.title, true)); c.cover = Math.max(sim(name, c.title), sim(core, c.title)); });
+      r.forEach(function (c) { c.s = Math.max(sim(name, c.title, true), sim(core, c.title, true)); c.cover = Math.max(sim(name, c.title), sim(core, c.title)); if (!c.biz) c.cover = Math.max(c.cover, sim(name, c.title + " " + c.districts.join(" "))); });
       var strong = r.filter(function (c) { return c.cover >= 0.85; }), weak = r.filter(function (c) { return c.cover >= 0.45; });
       var sure = !near, match = near ? strong.filter(fits) : [];
       if (match.length) { strong = match; sure = true; }
@@ -360,13 +360,102 @@
     });
   }
   function one(c, near, label) { return { st: near || c.near ? "near" : "found", ll: c.ll, title: c.title, how: label || c.how || "" }; }
-  function ask(list, why) { return { st: "ask", list: list.slice(0, 10), why: why }; }
+  function ask(list, why) { list = oneRow(list); return { st: "ask", list: list.slice(0, 10), why: why }; }
   function settle(c, others) {                                  // tek işletme adayı: koordinatını al
     return resolve(c).then(function (r) { return r && inside(r.ll) ? one(r, false, r.near ? "İşletmenin sokağı" : "İşletme adından bulundu") : others.length ? ask(others, "Emin olamadım, seç") : { st: "none" }; });
   }
+  function loose(list) { var r = ask(list, "Tam eşleşme yok, benzerleri"); r.weak = true; return r; }
+
+  // ------------------------------------------------------------------ adresin tamamı tutmazsa parça parça dene
+  // Bu kalıplar fold() edilmiş yazıda aranır (DAİRE, KARŞISI gibi büyük harfler de tutsun diye)
+  var BESIDE = /\s(?:ustu|uzeri|alti|yani|yaninda|yanindaki|karsisi|karsisinda|karsisindaki|arkasi|arkasinda|onu|onunde|bitisigi|civari|ici)(?=\s|$|[.,])[\s.,]*/;
+  var COMMON = /^(yeni|eski|buyuk|kucuk|merkez|toki|etap|blok|site|sitesi|apt|apartmani|konutlari|evleri|ev|is|isyeri|merkezi|hani|kapi|giris|zemin|bina|binasi|market|bakkal|okul|okulu|camii|cami|hastane|hastanesi|sanayi|carsi|pasaj|pasaji|oto|usta|bey|hanim|nolu|numara|no|ve|ile)$/;
+  function detail(s) {                                          // kapı içi ayrıntılar yeri değiştirmez
+    s = String(s);
+    [/(?:^|[\s,;\/])(?:daire|dai|da|d|ic kapi)\s*[:.]?\s*(?:no\s*[:.]?\s*)?\d+(?![\d\-\/])/, /(?:^|[\s,;\/])(?:kat\s*[:.]?\s*-?\d+|\d+\s*\.?\s*kat|zemin kat)(?=\s|$|[,.])/].forEach(function (x) {
+      for (var m; (m = x.exec(fold(s)));) s = s.slice(0, m.index) + " " + s.slice(m.index + m[0].length);
+    });
+    return s.replace(/\s+/g, " ").trim();
+  }
+  function numbers(s) { return (fold(s).match(/\d+/g) || []).map(Number); }
+  function oneRow(list) {                                       // aynı sokağın her kapısını ayrı seçenek yapma
+    var seen = {};
+    return list.filter(function (c) { var k = c.street && !c.biz && !c.ll ? plain(c.street + c.districts.join("")) : plain(c.title + c.sub); if (seen[k]) return false; seen[k] = 1; return true; });
+  }
+  function relax(a) {
+    var full = detail(a.raw), tries = 0;
+    // 1) Site / TOKİ blokları: "Taksim Toki 1.Etap K6-3" -> Yandex "K 6. Tipi 1. Etap, No:3"
+    function blocks() {
+      var want = numbers(full); if (!want.length || a.road) return Promise.resolve(null);
+      return geocode({ geocode: CFG.city + ", " + full }).then(function (r) {
+        var skip = words(CFG.city), ok = r.filter(function (c) {
+          if (c.kind !== "house") return false;
+          var all = c.title + " " + c.districts.join(" "), have = numbers(all), by = function (x, y) { return x - y; };
+          return want.slice().sort(by).join() === have.sort(by).join() && words(full).some(function (w) { return !/\d/.test(w) && skip.indexOf(w) < 0 && words(all).some(function (x) { return near1(w, x) >= 0.85; }); });
+        });
+        ok = uniq(ok);
+        var etap = /(\d+)\s*\.?\s*etap/.exec(fold(full));
+        if (etap) ok = ok.filter(function (c) { var e = /(\d+)\s*\.?\s*etap/.exec(fold(c.title)); return e && e[1] === etap[1]; });
+        if (etap && !ok.length) {                                // blok bilinmiyor: en azından doğru etap
+          return suggest(etap[1] + ". etap küme evler", "street").then(function (l) {
+            l = oneRow(l.filter(function (c) { var e = /(\d+)\s*\.?\s*etap/.exec(fold(c.title)); return e && e[1] === etap[1] && (!a.mah || c.districts.some(function (d) { return sim(a.mah, d) >= 0.85; })); }));
+            if (l.length !== 1) return l.length ? ask(l, "Blok bulunamadı, etabı seç") : null;
+            return resolve(l[0]).then(function (c) { return c && inside(c.ll) ? one(c, true, "Blok bulunamadı, etabın bir noktası") : null; });
+          });
+        }
+        if (ok.length === 1) { ok[0].near = false; return one(ok[0], false, "Blok ve kapı tuttu"); }
+        return ok.length ? ask(ok, "Aynı adda birden fazla yer var") : null;
+      });
+    }
+    // Bir adı ara: tek güçlü sonuç -> kullan, birden çok -> sor
+    function name(text, sure, how) {
+      if (plain(text).length < 3 || tries >= 5) return Promise.resolve(null);
+      tries++;
+      return searchPlace(text, null).then(function (p) {
+        var st = oneRow(p.strong);
+        if (!st.length) return null;
+        if (st.length === 1 && st[0].biz && st[0].s >= 0.88 && sure) return resolve(st[0]).then(function (r) { return r && inside(r.ll) ? one(r, how === "near", how === "near" ? "Tarifteki yer: " + r.title : "İşletme adından bulundu") : null; });
+        return ask(st, "\"" + text + "\" için bulunanlar");
+      });
+    }
+    // 2) "Yeni adliye yanı Turan Mermer": asıl yer tarif kelimesinden sonra, komşusu önce
+    function beside() {
+      var m = BESIDE.exec(fold(full)); if (!m) return Promise.resolve(null);
+      var target = full.slice(m.index + m[0].length).trim(), mark = full.slice(0, m.index).trim();
+      return (target ? name(target, true) : Promise.resolve(null)).then(function (r) {
+        return r || name(mark, true, "near").then(function (x) {
+          return x || !/\s/.test(mark) ? x : suggest(mark).then(function (l) {   // "yeni adliye" -> "Erzincan Adalet Sarayı": adı tutmuyor ama Yandex tek sonuç veriyor
+            l = l.filter(function (c) { return c.biz; }); return l.length && l.length < 4 ? ask(l, "\"" + mark + "\" için bulunanlar") : null;
+          });
+        });
+      });
+    }
+    // 3) Kod ve ekleri at, sonra sondan ve baştan kısalt: "Taksim Toki 1. Etap K6-3" -> "Taksim Toki"
+    function shorter() {
+      var w = full.split(/[\s,;()]+/).filter(function (x) { return plain(x) && !/\d/.test(x) && !/^(etap|blok|no|numara|daire|kat)$/.test(plain(x)) && !BESIDE.test(" " + fold(x)); });
+      var list = [], city = plain(CFG.city);
+      w = w.filter(function (x) { return plain(x) !== city; });
+      if (w.length > 6) w = w.slice(0, 6);
+      function add(x) {
+        var s = x.join(" "), real = x.filter(function (y) { return plain(y).length > 3 && !COMMON.test(plain(y)); });
+        if (real.length && list.indexOf(s) < 0 && plain(s) !== plain(a.place || a.raw)) list.push(s);
+      }
+      add(w);
+      for (var n = w.length - 1; n >= 2; n--) { add(w.slice(0, n)); add(w.slice(w.length - n)); }
+      var i = 0;
+      return (function next() { return i >= list.length ? Promise.resolve(null) : name(list[i++], false).then(function (r) { return r || next(); }); })();
+    }
+    // 4) Halk adı: "yeni adliye" -> "Erzincan Adalet Sarayı". Adı tutmadığı için yalnızca sorulur.
+    function alias() {
+      return suggest(full).then(function (l) { l = l.filter(function (c) { return c.biz; }); return l.length && l.length < 4 ? ask(l, "Bunu mu demek istedi?") : null; });
+    }
+    return blocks().then(function (r) { return r || beside(); }).then(function (r) { return r || alias(); }).then(function (r) { return r || shorter(); });
+  }
   function find(raw) {
     var a = parse(raw);
-    return look(a).then(function (r) { if (r.st === "found" && a.beside && !a.no) { r.st = "near"; r.how = "Tarifteki yer: " + r.title; } return r; });
+    return look(a).then(function (r) {
+      return r.st === "none" || r.weak ? relax(a).then(function (x) { return x || r; }) : r;
+    }).then(function (r) { if (r.st === "found" && a.beside && !a.no) { r.st = "near"; r.how = "Tarifteki yer: " + r.title; } return r; });
   }
   function look(a) {
     return (a.road ? searchRoad(a) : Promise.resolve(null)).then(function (road) {
@@ -382,9 +471,9 @@
           // Adında fazladan kelimeler varsa ("... Hastanesi İnşaatı") kendiliğinden seçme
           if (p.strong.length === 1 && p.strong[0].s >= 0.88 && p.sure) return settle(p.strong[0], p.weak);
           if (!p.sure && p.strong.length) return ask(p.strong, "Yazılan mahalle ya da sokakta bulunamadı, başka yerde var");
-          if (p.strong.length === 1) return ask(p.weak, "Tam eşleşme yok, benzerleri");
+          if (p.strong.length === 1) return loose(p.weak);
           if (p.strong.length) return ask(p.strong, "Aynı adda birden fazla yer var");
-          return p.weak.length ? ask(p.weak, "Tam eşleşme yok, benzerleri") : { st: "none" };
+          return p.weak.length ? loose(p.weak) : { st: "none" };
         }
         if (p.strong.length === 1 && p.strong[0].s >= 0.88 && rl.length === 1 && !road.doubt) {
           return resolve(p.strong[0]).then(function (r) {        // sokak ile işletme aynı yerdeyse işletmenin noktası daha kesin
