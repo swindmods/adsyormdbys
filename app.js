@@ -204,6 +204,7 @@
 
     // Native'den çağrılacak global callback'ler
     window.onLoginSuccess = function () {
+      if (window.KVDiag) KVDiag.login();
       setLoginLoading(false);
       // Remember me kaydet
       try {
@@ -224,6 +225,7 @@
     };
 
     window.onLoginError = function (message) {
+      if (window.KVDiag && (/yazılamadı/.test(message || "") || !/şifre|parola|hatalı|kullanıcı|bilgi|geçersiz|engel/i.test(message || ""))) KVDiag.report("giris", message);
       setLoginLoading(false);
       // Sürüm kuralına takılan eski uygulama bu hatayı alır
       if (/Kullanıcı kaydı yazılamadı/.test(message || "") && /permission denied/i.test(message)) {
@@ -340,6 +342,7 @@
     };
 
     window.onAdminStatus = function (isAdmin) {
+      if (window.KVDiag) KVDiag.admin(isAdmin);
       var sec = byId("adminSection");
       if (sec) sec.hidden = !isAdmin;
       if (isAdmin) {
@@ -1131,6 +1134,7 @@
   });
   document.addEventListener("click", function (e) {
     if (window.KVAddress && e.target.closest && e.target.closest("#adminAddressTest")) { KVAddress.test(); return; }
+    if (window.KVAddress && e.target.closest && e.target.closest("#adminPlaces")) { KVAddress.places(); return; }
     var b = e.target.closest && e.target.closest("[data-loc]");
     if (!b || !window.KVAddress) return;
     var id = b.getAttribute("data-loc");
@@ -2580,6 +2584,7 @@
           if (window.Android && typeof Android.kvStopSharing === "function") {
             Android.kvStopSharing();
           }
+          if (window.KVDiag) KVDiag.logout();
           if (window.Android && typeof Android.logout === "function") {
             Android.logout();
           }
@@ -2766,6 +2771,7 @@
     if (window.KV && KV.Editor && KV.Editor.isOpen && KV.Editor.isOpen()) return KV.Editor.handleBack();
     var themes = document.querySelector(".kv-th-ov");
     if (themes && !themes.hidden && getComputedStyle(themes).display !== "none") { themes.hidden = true; return true; }
+    if (window.KVDiag && KVDiag.close()) return true;
     if (window.KVAddress && KVAddress.close()) return true;
     if (window.KVMap && KVMap.cancelPick && KVMap.cancelPick()) return true;
     if (byId("courierSheet")) { closeCourierSheet(); return true; }

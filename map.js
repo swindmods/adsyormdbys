@@ -401,16 +401,70 @@
     withC.forEach(function (s) { s.dist = pos ? hav(pos, s.ll) : 0; });
     if (pos) withC.sort(function (a, b) { return a.dist - b.dist; });         // geçici sıra; asıl sırayı optimizeStops belirler
     optimized = false;
+    withC = applyManual(withC, pos);
     withC.forEach(function (s, i) { s.idx = i + 1; });
     stops = withC;
     renderStopMarkers();
     renderPanel();
     return true;
   }
+  // ---- Kuryenin elle verdiği sıra (sipariş numaraları). null = uygulama en kısa sırayı seçer ----
+  var ORDER_KEY = "kv_manual_order_v1", manual = null;
+  try { var om = JSON.parse(localStorage.getItem(ORDER_KEY)); if (om && Date.now() - om.at < 12 * 36e5) manual = om.ids; } catch (e) {}
+  function setManual(ids) {
+    manual = ids;
+    try { if (ids) localStorage.setItem(ORDER_KEY, JSON.stringify({ ids: ids, at: Date.now() })); else localStorage.removeItem(ORDER_KEY); } catch (e) {}
+  }
+  // Verilen sıra korunur; sonradan gelen sipariş yolu en az uzatan yere girer
+  function applyManual(list, pos) {
+    if (!manual) return list;
+    var at = {}; manual.forEach(function (id, i) { at[id] = i; });
+    var kept = list.filter(function (s) { return at[String(s.o.id)] != null; }), fresh = list.filter(function (s) { return at[String(s.o.id)] == null; });
+    if (kept.length < 2) { if (list.length) setManual(null); return list; }
+    kept.sort(function (a, b) { return at[String(a.o.id)] - at[String(b.o.id)]; });
+    fresh.forEach(function (s) {
+      var best = kept.length, cost = Infinity;
+      for (var i = 0; i <= kept.length; i++) {
+        var a = i ? kept[i - 1].ll : pos, b = i < kept.length ? kept[i].ll : null;
+        var c = (a ? hav(a, s.ll) : 0) + (b ? hav(s.ll, b) : 0) - (a && b ? hav(a, b) : 0);
+        if (c < cost) { cost = c; best = i; }
+      }
+      kept.splice(best, 0, s);
+    });
+    if (fresh.length) setManual(kept.map(function (s) { return String(s.o.id); }));
+    optimized = true;
+    return kept;
+  }
+  function moveStop(from, to) {
+    if (from === to || !stops[from] || !stops[to]) return;
+    var list = stops.slice(); list.splice(to, 0, list.splice(from, 1)[0]);
+    list.forEach(function (s, i) { s.idx = i + 1; });
+    stops = list; optimized = true; setManual(list.map(function (s) { return String(s.o.id); }));
+    route = null; renderStopMarkers();
+    if (window.KVDiag) KVDiag.step("durak sırasını değiştirdi");
+    requestRoute("reorder");
+  }
+  function autoOrder() { setManual(null); planStops(true); requestRoute("orders"); }
+
   function refreshStopMeta() {
     var pos = myPos();
     stops.forEach(function (s) { if (pos) s.dist = hav(pos, s.ll); });
     renderPanel();
+  }
+
+  // ---- Rota servisi: "auto" | "valhalla" | "osrm". Seçilen önce denenir, cevap vermezse öteki devreye girer ----
+  var SVC_KEY = "kv_route_service_v1", svc = "auto", vhBadUntil = 0, routeFails = 0;
+  try { svc = localStorage.getItem(SVC_KEY) || "auto"; } catch (e) {}
+  function either(vh, os) {
+    function v() { return vh().catch(function (e) { vhBadUntil = Date.now() + 300000; throw e; }); }   // otomatikte 5 dakika öteki önce denenir
+    return svc === "osrm" || svc === "auto" && Date.now() < vhBadUntil ? os().catch(v) : v().catch(os);
+  }
+  function setService(v) {
+    if (v !== "valhalla" && v !== "osrm") v = "auto";
+    svc = v; vhBadUntil = 0; try { localStorage.setItem(SVC_KEY, v); } catch (e) {}
+    if (window.KVDiag) KVDiag.step("rota servisi: " + v);
+    if (!manual) optimized = false;
+    renderPanel(); if (stops.length) requestRoute("service");
   }
 
   // ---- Valhalla: motorlu kısım "motor_scooter", yoldan kapıya "pedestrian" ----
@@ -480,11 +534,10 @@
   // Tüm noktalar arası yol mesafesi: önce Valhalla, olmazsa OSRM table
   function distMatrix(pts) {
     var locs = pts.map(function (p) { return { lat: p[1], lon: p[0] }; });
-    return valhalla({ sources: locs, targets: locs, costing: "motor_scooter", costing_options: SHORTEST, units: "kilometers" }, "sources_to_targets")
+    return either(function () { return valhalla({ sources: locs, targets: locs, costing: "motor_scooter", costing_options: SHORTEST, units: "kilometers" }, "sources_to_targets")
       .then(function (j) {
         return j.sources_to_targets.map(function (row) { return row.map(function (c) { return c.distance == null ? 1e9 : c.distance * 1000; }); });
-      })
-      .catch(function () {
+      }); }, function () {
         var url = CFG.router.replace("/route/", "/table/") + pts.map(function (p) { return p[0].toFixed(6) + "," + p[1].toFixed(6); }).join(";") + "?annotations=distance";
         var ctl = window.AbortController ? new AbortController() : null;
         var to = setTimeout(function () { if (ctl) ctl.abort(); }, 8000);
@@ -551,15 +604,17 @@
       (useBearing ? "&bearings=" + Math.round(velHd) + ",60" + new Array(stops.length + 1).join(";") : "");
     var ctl = window.AbortController ? new AbortController() : null;
     var to = setTimeout(function () { if (ctl) ctl.abort(); }, 12000);
-    motorRoute(pts, useBearing ? velHd : null).catch(function () {
-      // Valhalla cevap vermezse OSRM
-      return fetch(url, ctl ? { signal: ctl.signal } : undefined).then(function (r) { return r.json(); });
+    either(function () { return motorRoute(pts, useBearing ? velHd : null); }, function () {
+      return fetch(url, ctl ? { signal: ctl.signal } : undefined).then(function (r) { return r.json(); }).then(function (j) {
+        if (!j || j.code !== "Ok" || !j.routes || !j.routes[0]) throw new Error(j && j.code || "rota yok");
+        return j;
+      });
     }).then(function (j) {
       clearTimeout(to);
       if (seq !== routeSeq) return;
       if (!j || j.code !== "Ok" || !j.routes || !j.routes[0]) throw new Error(j && j.code || "rota yok");
       buildRoute(j.routes[0], reason);
-      routeBackoff = 0; routing = false; offCount = 0;
+      routeBackoff = 0; routing = false; offCount = 0; routeFails = 0;
       setHint("");
     }).catch(function () {
       clearTimeout(to);
@@ -568,6 +623,7 @@
       if (useBearing) { requestRoute(reason, true, true); return; }            // yönlü istek sonuç vermediyse yönsüz tekrar dene
       routeBackoff = Math.min(30000, (routeBackoff || 2000) * 2);
       drawStraight();
+      if (++routeFails === 2 && navigator.onLine !== false && window.KVDiag) KVDiag.report("rota", "Rota servislerinin ikisi de cevap vermedi (seçim: " + svc + ")");
       setHint("Rota servisine ulaşılamadı, tekrar denenecek");
       clearTimeout(routeTimer);
       routeTimer = setTimeout(function () { requestRoute("retry"); }, routeBackoff);
@@ -590,13 +646,13 @@
     });
     var cum = [0];
     for (var i = 1; i < coords.length; i++) cum.push(cum[i - 1] + hav(coords[i - 1], coords[i]));
-    route = { coords: coords, cum: cum, legEnd: legEnd, legs: legs, total: r.distance || cum[cum.length - 1], dur: r.duration, prog: 0, idx: 0 };
+    route = { coords: coords, cum: cum, legEnd: legEnd, legs: legs, total: r.distance || cum[cum.length - 1], dur: r.duration, prog: 0, idx: 0, src: r.src === "V" ? "Valhalla" : "OSRM" };
     addWalks(route);
     setRouteSrc(r.src || "O");                                  // V = Valhalla, O = OSRM
     drawRoute(0, null);
     renderPanel();
     // Yeni durak seti için tüm rotayı göster (yürüyüş/sürüş sırasında veya sapma yeniden rotasında kamera oynamaz)
-    if (visible && reason !== "offroute" && reason !== "retry" && !(mode !== "free" && vel > 1.5)) fitAll();
+    if (visible && reason !== "offroute" && reason !== "retry" && reason !== "reorder" && reason !== "service" && !(mode !== "free" && vel > 1.5)) fitAll();
   }
   var userMovedAfterRoute = false;
 
@@ -811,11 +867,71 @@
     root.querySelector("#kvFit").addEventListener("click", function () { fitAll(); });
     ui.compass.addEventListener("click", function () { camSet({ bearing: 0, pitch: 0, duration: 350 }); if (mode === "heading") setMode("follow"); });
     root.querySelector("#kvGrip").addEventListener("click", function () { ui.panel.classList.toggle("open"); setTimeout(updateDock, 30); });
+    initReorder();
     ui.panel.addEventListener("click", function (e) {
+      if (Date.now() - droppedAt < 400) return;              // sürükleyip bırakmak dokunma sayılmasın
+      var sv = e.target.closest("[data-svc]"); if (sv) return setService(sv.getAttribute("data-svc"));
+      if (e.target.closest("[data-auto-order]")) return autoOrder();
       var row = e.target.closest("[data-stop]"); if (!row) return;
       var s = stops[+row.getAttribute("data-stop")]; if (s) focusStop(s);
     });
     ui.sheet.addEventListener("click", function (e) { if (e.target.closest("[data-close]")) closeSheet(); if (e.target.closest("[data-zoom]")) { var s = stops[+e.target.closest("[data-zoom]").getAttribute("data-zoom")]; if (s) { setMode("free"); camSet({ center: s.ll, zoom: 17, bearing: 0, pitch: 0, duration: 450 }); } } });
+  }
+  // ---- Durak listesinde basılı tutup kaydırarak sıralama ----
+  var hold = null, droppedAt = 0, skipped = false;
+  function initReorder() {
+    var box = ui.body;
+    function rowsNow() { return Array.prototype.slice.call(box.querySelectorAll("[data-stop]")); }
+    function cancel() {
+      if (!hold) return; clearTimeout(hold.timer);
+      if (hold.on) hold.rows.forEach(function (r) { r.style.transform = ""; r.classList.remove("kv-drag"); });
+      box.classList.remove("kv-sorting"); hold = null;
+      if (skipped) setTimeout(renderPanel, 400);            // hemen yenilersek dokunulan satır silinir, dokunma kaybolur
+    }
+    function move(y) {
+      var h = hold, dy = (y - h.y) / h.zoom + box.scrollTop - h.scroll, b = box.getBoundingClientRect();
+      if (y > b.bottom - 40) box.scrollTop += 8; else if (y < b.top + 40) box.scrollTop -= 8;
+      h.row.style.transform = "translateY(" + dy + "px)";
+      var c = h.mid[h.from] + dy, to = 0;
+      h.mid.forEach(function (m, i) { if (i !== h.from && c > m) to++; });
+      if (to === h.to) return; h.to = to;
+      h.rows.forEach(function (r, i) {
+        if (i === h.from) return;
+        var d = i > h.from && i <= to ? -h.height : i < h.from && i >= to ? h.height : 0;
+        r.style.transform = d ? "translateY(" + d + "px)" : "";
+      });
+    }
+    box.addEventListener("pointerdown", function (e) {
+      var row = e.target.closest("[data-stop]"); if (!row || stops.length < 2 || e.isPrimary === false || e.button) return;
+      cancel();
+      var h = hold = { row: row, id: e.pointerId, x: e.clientX, y: e.clientY, on: false };
+      h.timer = setTimeout(function () {
+        if (hold !== h) return;
+        h.rows = rowsNow(); h.from = h.to = h.rows.indexOf(row); if (h.from < 0) return cancel();
+        h.on = true; h.height = row.offsetHeight; h.zoom = row.getBoundingClientRect().height / (row.offsetHeight || 1) || 1; h.scroll = box.scrollTop;
+        h.mid = h.rows.map(function (r) { return r.offsetTop + r.offsetHeight / 2; });
+        row.classList.add("kv-drag"); box.classList.add("kv-sorting");
+        try { navigator.vibrate && navigator.vibrate(15); } catch (x) {}
+      }, 350);
+    });
+    window.addEventListener("pointermove", function (e) {
+      if (!hold || e.pointerId !== hold.id) return;
+      if (hold.on) move(e.clientY); else if (Math.abs(e.clientY - hold.y) > 9 || Math.abs(e.clientX - hold.x) > 9) cancel();
+    });
+    window.addEventListener("pointerup", function (e) {
+      if (!hold || e.pointerId !== hold.id) return;
+      var on = hold.on, from = hold.from, to = hold.to;
+      if (on) { droppedAt = Date.now(); moveStopAfter(from, to); } else cancel();
+    });
+    window.addEventListener("pointercancel", function (e) { if (hold && e.pointerId === hold.id) cancel(); });
+    function moveStopAfter(from, to) {
+      var ids = hold.rows.map(function (r) { return +r.getAttribute("data-stop"); });
+      var h = hold; hold = null; h.rows.forEach(function (r) { r.style.transform = ""; r.classList.remove("kv-drag"); }); box.classList.remove("kv-sorting");
+      moveStop(ids[from], ids[to]); renderPanel();
+    }
+    // Sürüklerken liste kaymasın, sayfa değişmesin
+    box.addEventListener("touchmove", function (e) { if (hold && hold.on) { if (e.cancelable) e.preventDefault(); e.stopPropagation(); } }, { passive: false });
+    box.addEventListener("contextmenu", function (e) { if (e.target.closest("[data-stop]")) e.preventDefault(); });
   }
   function updateDock() {
     if (!ui.panel || !root) return;
@@ -945,11 +1061,16 @@
   function closeSheet() { ui.sheet.hidden = true; ui.panel.classList.remove("hide"); updateDock(); }
 
   // ---------------------------------------------------------------- alt panel
+  function svcHtml() {
+    return '<div class="kv-svc"><span>Rota servisi' + (route ? '<small>Şu an ' + route.src + '</small>' : '') + '</span><div role="group" aria-label="Rota servisi">' + [["auto", "Otomatik"], ["valhalla", "Valhalla"], ["osrm", "OSRM"]].map(function (x) {
+      return '<button type="button" data-svc="' + x[0] + '" aria-pressed="' + (svc === x[0]) + '">' + x[1] + '</button>'; }).join("") + '</div></div>';
+  }
   function renderPanel() {
-    if (!ui.body) return;
+    if (hold) { skipped = true; return; }
+    skipped = false; if (!ui.body) return;                            // sürüklerken liste yenilenmesin
     var html = "";
     if (!orders.length) {
-      html = '<div class="kv-empty"><b>Süreçte sipariş yok</b><span>Siparişi teslime aldığında duraklar burada rota ile görünür.</span></div>';
+      html = '<div class="kv-empty"><b>Süreçte sipariş yok</b><span>Siparişi teslime aldığında duraklar burada rota ile görünür.</span></div>' + svcHtml();
       ui.panel.classList.remove("open");
     } else {
       var next = stops[0];
@@ -958,10 +1079,11 @@
       html += '<div class="kv-sum"><div><b>' + stops.length + ' durak</b>' + (noCoord.length ? '<small> · ' + noCoord.length + ' koordinatsız</small>' : '') + '</div>' +
         '<div class="kv-sum-r" id="kvEta">' + (rem != null ? fmtDist(rem) + ' · ' + fmtDur(eta) : (routing ? 'Rota hesaplanıyor…' : '—')) + '</div></div>';
       if (next) html += '<div class="kv-next">Sıradaki: <b>' + esc(next.o.name || "Müşteri") + '</b> #' + esc(next.o.orderNo || "") + '</div>';
-      html += '<div class="kv-list">' + stops.map(function (s, i) {
+      html += '<div class="kv-list">' + (stops.length > 1 ? '<div class="kv-man"><span>' + (manual ? 'Sırayı sen verdin' : 'Sırayı değiştirmek için basılı tutup kaydır') + '</span>' + (manual ? '<button type="button" data-auto-order="1">Otomatik sıraya dön</button>' : '') + '</div>' : '') + stops.map(function (s, i) {
         var legTxt = route && route.legs[i] ? fmtDist(route.legs[i].dist) + ' · ' + fmtDur(route.legs[i].dur) : fmtDist(s.dist || 0);
         return '<button type="button" class="kv-li" data-stop="' + i + '"><span class="kv-li-n">' + s.idx + '</span><span class="kv-li-t"><b>' + esc(s.o.name || "Müşteri") + '</b><small>#' + esc(s.o.orderNo || "") + ' · ' + esc(s.o.address || "") + '</small></span><span class="kv-li-d">' + legTxt + '</span></button>';
       }).join("") + noCoord.map(function (o) { return '<button type="button" class="kv-li kv-li-no" data-loc="' + esc(o.id) + '"><span class="kv-li-n">–</span><span class="kv-li-t"><b>' + esc(o.name || "Müşteri") + '</b><small>#' + esc(o.orderNo || "") + ' · ' + (o._loc === "ask" ? "birden fazla yer var, seç" : o._loc === "busy" ? "konum aranıyor" : "konum yok, elle bul") + '</small></span></button>'; }).join("") + '</div>';
+      html += svcHtml();
     }
     ui.body.innerHTML = html;
   }
@@ -1195,7 +1317,7 @@ schemeLayer = createSchemeLayer(mapTheme);
 
 
       map.addChild(new ym.YMapDefaultFeaturesLayer({}));
-    } catch (e) { map = null; showFatal("Harita başlatılamadı", String(e && e.message || e)); return; }
+    } catch (e) { map = null; showFatal("Harita başlatılamadı", String(e && e.message || e)); if (window.KVDiag) KVDiag.report("harita", "Harita başlatılamadı: " + (e && e.message || e), { stack: e && e.stack }); return; }
 
     // Kenarlardan başlayan dokunuş sayfa geçişi içindir: harita o dokunuşu sahiplenmesin
     var edgeOff = false;
@@ -1353,6 +1475,7 @@ schemeLayer = createSchemeLayer(mapTheme);
     startGps();
     loadLib().then(function () { initMap(); if (map) renderPanel(); }, function () {
       showFatal("Harita kütüphanesi yüklenemedi", libErrors.join("  |  "));
+      if (window.KVDiag && navigator.onLine !== false) KVDiag.report("harita", "Yandex haritası yüklenemedi: " + (libErrors[libErrors.length - 1] || ""));
       started = false;
     });
     if (!rafId) rafId = requestAnimationFrame(frame);

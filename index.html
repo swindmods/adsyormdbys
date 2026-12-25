@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="map.css">
 
   <!-- Tema: bloklayan (defer/async DEĞİL) çalışır; ilk boyamadan önce seçili tema uygulanır -->
+  <script src="editor/Diagnostics.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
   <script src="editor/ThemeData.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
   <script src="editor/DesignThemes.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
   <script src="editor/ThemeEngine.js" nonce="NDEwNzk5NzI4NSw5MDQ2ODY3MzI="></script>
@@ -445,12 +446,38 @@
           <i data-lucide="chevron-right" class="settings-item-arrow"></i>
         </button>
         <div id="adminUsersList" class="admin-users-list"></div>
+        <div class="settings-section-title">Takip</div>
+        <button type="button" class="settings-item" data-diag="err">
+          <div class="settings-item-icon"><i data-lucide="bug"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">Hata kayıtları</div>
+            <div class="settings-item-desc">Hangi kurye, nerede, hangi hatayı aldı</div>
+          </div>
+          <span class="dg-badge" id="adminErrorsBadge" hidden></span>
+          <i data-lucide="chevron-right" class="settings-item-arrow"></i>
+        </button>
+        <button type="button" class="settings-item" data-diag="rel">
+          <div class="settings-item-icon"><i data-lucide="rocket"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">Güncelleme yayını</div>
+            <div class="settings-item-desc">Yeni sürümü önce kendinde dene, sonra herkese aç</div>
+          </div>
+          <i data-lucide="chevron-right" class="settings-item-arrow"></i>
+        </button>
         <div class="settings-section-title">Adresten konum bulma</div>
         <button type="button" class="settings-item" id="adminAddressTest">
           <div class="settings-item-icon"><i data-lucide="map-pin"></i></div>
           <div class="settings-item-text">
             <div class="settings-item-title">Adres dene</div>
             <div class="settings-item-desc">Yandex anahtarlarını ve bir adresi siparişsiz dene</div>
+          </div>
+          <i data-lucide="chevron-right" class="settings-item-arrow"></i>
+        </button>
+        <button type="button" class="settings-item" id="adminPlaces">
+          <div class="settings-item-icon"><i data-lucide="map-pinned"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">Öğrenilen yerler</div>
+            <div class="settings-item-desc">Kuryelerin teslim ettiği yerler, yanlış kaydı sil</div>
           </div>
           <i data-lucide="chevron-right" class="settings-item-arrow"></i>
         </button>
@@ -468,6 +495,22 @@
             <div class="settings-item-desc" id="appVersionLabel">Adisyo Remod By Swind : 1.0.0</div>
           </div>
         </div>
+        <button type="button" class="settings-item" data-diag="perm">
+          <div class="settings-item-icon"><i data-lucide="shield-check"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">İzin kontrolü</div>
+            <div class="settings-item-desc">Konum, arama ve pil ayarı tamam mı</div>
+          </div>
+          <i data-lucide="chevron-right" class="settings-item-arrow"></i>
+        </button>
+        <button type="button" class="settings-item" data-diag="note">
+          <div class="settings-item-icon"><i data-lucide="message-square-warning"></i></div>
+          <div class="settings-item-text">
+            <div class="settings-item-title">Sorun bildir</div>
+            <div class="settings-item-desc">Yöneticiye kısa bir not gönder</div>
+          </div>
+          <i data-lucide="chevron-right" class="settings-item-arrow"></i>
+        </button>
         <button type="button" class="settings-item" id="checkUpdateBtn">
           <div class="settings-item-icon"><i data-lucide="download"></i></div>
           <div class="settings-item-text">
